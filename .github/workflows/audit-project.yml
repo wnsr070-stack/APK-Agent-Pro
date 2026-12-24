@@ -54,6 +54,9 @@ jobs:
           else
             echo "POTENTIAL_CREDENTIAL_FILES_FOUND=false"
           fi
+      - name: Make Gradle wrapper executable
+        working-directory: source/Apk_agent_pro
+        run: chmod +x gradlew
       - name: Run unit tests
         working-directory: source/Apk_agent_pro
         run: ./gradlew --no-daemon testDebugUnitTest

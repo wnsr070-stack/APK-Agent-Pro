@@ -1,0 +1,52 @@
+name: Inspect APK Agent Pro source archive
+on:
+  push:
+    branches: [main]
+    paths:
+      - 'Apk_agent_pro.zip'
+      - '.github/workflows/inspect-source.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  inspect:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+      - name: Validate and inspect source ZIP
+        shell: bash
+        run: |
+          set -euo pipefail
+          test -f Apk_agent_pro.zip
+          echo "ARCHIVE_SIZE_BYTES=$(stat -c%s Apk_agent_pro.zip)"
+          python3 - <<'PY'
+          import zipfile
+          from pathlib import PurePosixPath
+          p = "Apk_agent_pro.zip"
+          with zipfile.ZipFile(p) as z:
+              bad = z.testzip()
+              if bad:
+                  raise SystemExit("ZIP_CORRUPT_ENTRY=" + bad)
+              infos = z.infolist()
+              print("ZIP_VALID=true")
+              print("ENTRY_COUNT=" + str(len(infos)))
+              total = sum(i.file_size for i in infos)
+              print("UNCOMPRESSED_BYTES=" + str(total))
+              print("---- ARCHIVE CONTENTS (first 300 entries) ----")
+              for i in infos[:300]:
+                  name = i.filename
+                  path = PurePosixPath(name)
+                  if path.is_absolute() or ".." in path.parts:
+                      raise SystemExit("UNSAFE_ARCHIVE_PATH=" + name)
+                  print(f"{i.file_size:>10}  {name}")
+              names = [i.filename.lower() for i in infos]
+              checks = {
+                  "settings.gradle": any(n.endswith("settings.gradle") or n.endswith("settings.gradle.kts") for n in names),
+                  "gradle_build": any(n.endswith("build.gradle") or n.endswith("build.gradle.kts") for n in names),
+                  "android_manifest": any(n.endswith("src/main/androidmanifest.xml") for n in names),
+                  "kotlin_sources": any(n.endswith(".kt") for n in names),
+              }
+              for k, v in checks.items():
+                  print(f"CHECK_{k.upper()}={str(v).lower()}")
+          PY

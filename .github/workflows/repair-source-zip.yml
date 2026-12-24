@@ -172,11 +172,11 @@ jobs:
           PY
           test -f source/Apk_agent_pro/settings.gradle.kts
 
-      - name: Set up JDK 17
+      - name: Set up JDK 21
         uses: actions/setup-java@v4
         with:
           distribution: temurin
-          java-version: '17'
+          java-version: '21'
 
       - name: Check project and credential indicators
         working-directory: source/Apk_agent_pro
@@ -202,20 +202,33 @@ jobs:
         working-directory: source/Apk_agent_pro
         run: chmod +x gradlew
 
-      - name: Run unit tests
+      - name: Ensure isolated debug signing keystore for integration tests
         working-directory: source/Apk_agent_pro
-        run: ./gradlew --no-daemon testDebugUnitTest
+        shell: bash
+        run: |
+          set -euo pipefail
+          if [ ! -f debug.keystore ]; then
+            keytool -genkeypair -v -keystore debug.keystore -storepass android -alias androiddebugkey -keypass android -keyalg RSA -keysize 2048 -validity 10000 -dname "CN=Android Debug,O=Android,C=US"
+          fi
+          test -s debug.keystore
+          echo "TEST_DEBUG_KEYSTORE_READY=true"
 
       - name: Build debug APK
         working-directory: source/Apk_agent_pro
         run: ./gradlew --no-daemon assembleDebug
 
-      - name: Upload repaired source and APK
+      - name: Run unit tests
+        working-directory: source/Apk_agent_pro
+        run: ./gradlew --no-daemon testDebugUnitTest
+
+      - name: Upload repaired source, APK, and test reports
         if: always()
         uses: actions/upload-artifact@v4
         with:
           name: apk-agent-pro-repaired-audit
           path: |
             source/Apk_agent_pro/
+            !source/Apk_agent_pro/.gradle/
+            !source/Apk_agent_pro/**/build/intermediates/
           if-no-files-found: error
           retention-days: 7

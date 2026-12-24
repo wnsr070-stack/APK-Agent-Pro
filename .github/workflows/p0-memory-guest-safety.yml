@@ -2,233 +2,48 @@ name: P0 memory and guest safety
 
 on:
   push:
-    branches: [work/p0-memory-guest-safety]
+    branches:
+      - work/p0-memory-guest-safety
     paths:
-      - '.github/workflows/p0-memory-guest-safety.yml'
-      - 'Apk_agent_pro.zip'
+      - .github/workflows/p0-memory-guest-safety.yml
+      - Apk_agent_pro.zip
 
 permissions:
   contents: write
 
 jobs:
-  p0-audit:
+  validate-source:
+    name: Validate workflow and source build
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
-        with:
-          fetch-depth: 0
+      - name: Checkout source
+        uses: actions/checkout@v4
 
-      - name: Patch P0 guest targeting and skill policy in source archive
+      - name: Validate source archive
         shell: bash
         run: |
           set -euo pipefail
-          python3 - <<'PY'
-          import os, re, shutil, tempfile, zipfile
-          from pathlib import PurePosixPath
-          archive = "Apk_agent_pro.zip"
-          work = tempfile.mkdtemp(prefix="p0-source-")
-          try:
-              with zipfile.ZipFile(archive) as z:
-                  bad = z.testzip()
-                  if bad: raise SystemExit("SOURCE_ZIP_CORRUPT=" + bad)
-                  for info in z.infolist():
-                      p = PurePosixPath(info.filename)
-                      if p.is_absolute() or ".." in p.parts: raise SystemExit("UNSAFE_ZIP_PATH=" + info.filename)
-                  z.extractall(work)
-              roots = []
-              for root, dirs, files in os.walk(work):
-                  if "settings.gradle.kts" in files and os.path.isfile(os.path.join(root, "app/src/main/java/com/example/engine/VirtualLabController.kt")):
-                      roots.append(root)
-              if len(roots) != 1: raise SystemExit("PROJECT_ROOT_COUNT=" + str(len(roots)))
-              project = roots[0]
-              vp = os.path.join(project, "app/src/main/java/com/example/engine/VirtualLabController.kt")
-              src = open(vp, encoding="utf-8").read()
-              begin = src.index("class AdbBridgeGuestBackend(")
-              finish = src.index("\n/**\n * Sections 16 & 17:", begin)
-              replacement = r'''class AdbBridgeGuestBackend(
-              private val adbPath: String = "/opt/android/sdk/platform-tools/adb",
-              /** Explicit emulator serial only; physical devices are never eligible targets. */
-              private val targetSerial: String? = null
-          ) : VirtualGuestBackend {
-              private val logs = mutableListOf<String>()
+          python3 -c 'import zipfile; z=zipfile.ZipFile("Apk_agent_pro.zip"); bad=z.testzip(); print("ZIP_ENTRIES="+str(len(z.infolist()))); assert bad is None, bad'
+          mkdir -p source
+          python3 -c 'import zipfile; zipfile.ZipFile("Apk_agent_pro.zip").extractall("source")'
+          test -f source/Apk_agent_pro/settings.gradle.kts
+          echo "SOURCE_ARCHIVE_VALID=true"
 
-              private fun verifiedEmulator(): Pair<Boolean, String> {
-                  val serial = targetSerial?.trim().orEmpty()
-                  if (!serial.matches(Regex("emulator-[0-9]+"))) {
-                      return false to "No explicitly configured emulator serial. Physical devices and implicit first-device selection are disabled."
-                  }
-                  val devices = HybridBuildWorker.executeCommand(adbPath, listOf("devices", "-l"), timeoutSeconds = 10L)
-                  if (devices.state != WorkerJobState.SUCCEEDED) return false to "adb devices failed: ${devices.reason}"
-                  val listed = devices.stdout.lineSequence().drop(1).map { it.trim() }
-                      .any { it.startsWith("$serial\\tdevice") || it.startsWith("$serial device ") }
-                  if (!listed) return false to "Configured emulator '$serial' is not connected and authorized."
-                  fun getprop(key: String): String? {
-                      val result = HybridBuildWorker.executeCommand(adbPath, listOf("-s", serial, "shell", "getprop", key), timeoutSeconds = 10L)
-                      return if (result.state == WorkerJobState.SUCCEEDED) result.stdout.trim() else null
-                  }
-                  val qemu = getprop("ro.kernel.qemu")
-                  if (qemu != "1") return false to "Target rejected: ro.kernel.qemu is not 1; emulator identity not proven."
-                  val sdk = getprop("ro.build.version.sdk")
-                  if (sdk != "33") return false to "Target rejected: Android API 33 required; detected API ${sdk ?: "unknown"}."
-                  return true to "Verified emulator serial=$serial api=33 qemu=1"
-              }
-
-              override fun preflightCheck(): GuestResourcePreflight {
-                  val rt = Runtime.getRuntime()
-                  val ramMb = (rt.maxMemory() / (1024 * 1024)).coerceAtLeast(1L)
-                  val diskMb = runCatching { File("/").usableSpace / (1024 * 1024) }.getOrDefault(0L)
-                  val (verified, info) = verifiedEmulator()
-                  return GuestResourcePreflight(ramMb, diskMb, rt.availableProcessors(), File("/dev/kvm").exists(), false,
-                      verified, if (verified) info else "BLOCKED: $info")
-              }
-
-              private fun runShell(label: String, command: List<String>): GuestOperationResult {
-                  val (verified, info) = verifiedEmulator()
-                  if (!verified) {
-                      val msg = "$label blocked — $info"
-                      logs.add("[BLOCKED] $msg")
-                      return GuestOperationResult(WorkerJobState.BLOCKED, msg, logs.toList())
-                  }
-                  val serial = targetSerial!!.trim()
-                  val res = HybridBuildWorker.executeCommand(adbPath, listOf("-s", serial) + command, timeoutSeconds = 20L)
-                  val summary = if (res.state == WorkerJobState.SUCCEEDED) res.stdout.trim().take(2000) else res.reason
-                  logs.add("[${res.state}] $label ($serial): ${summary.take(240)}")
-                  return GuestOperationResult(res.state, summary, logs.toList())
-              }
-
-              override fun createGuest(name: String, apiLevel: Int): GuestOperationResult {
-                  if (apiLevel != 33) return GuestOperationResult(WorkerJobState.BLOCKED, "Only Android 13 (API 33) targets are supported.", logs.toList())
-                  val (verified, info) = verifiedEmulator()
-                  if (!verified) return GuestOperationResult(WorkerJobState.BLOCKED, info, logs.toList())
-                  logs.add("[INFO] Existing verified emulator registered: $info")
-                  return GuestOperationResult(WorkerJobState.SUCCEEDED, "Existing emulator registered; no VM was created.", logs.toList())
-              }
-
-              override fun startGuest() = preflightCheck().let {
-                  val state = if (it.readyToBootGuest) WorkerJobState.SUCCEEDED else WorkerJobState.BLOCKED
-                  logs.add("[$state] startGuest: ${it.reason}")
-                  GuestOperationResult(state, it.reason, logs.toList())
-              }
-              override fun stopGuest() = GuestOperationResult(WorkerJobState.BLOCKED, "ADB bridge cannot power off an external emulator.", logs.toList())
-              override fun restartGuest() = GuestOperationResult(WorkerJobState.BLOCKED, "Destructive reboot is disabled for ADB bridge targets.", logs.toList())
-              override fun installApk(apkFile: File): GuestOperationResult {
-                  if (!apkFile.exists() || !apkFile.isFile) return GuestOperationResult(WorkerJobState.FAILED, "APK missing: ${apkFile.name}", logs.toList())
-                  return runShell("installApk(${apkFile.name})", listOf("install", "-r", apkFile.absolutePath))
-              }
-              override fun listProcesses() = runShell("listProcesses", listOf("shell", "ps", "-A"))
-              override fun inspectStorage() = runShell("inspectStorage", listOf("shell", "df", "-h"))
-              override fun readGuestLogs() = runShell("readGuestLogs", listOf("logcat", "-d", "-t", "40"))
-              override fun verifyGuestRoot(): GuestOperationResult {
-                  val res = runShell("verifyGuestRoot", listOf("shell", "id"))
-                  if (res.state != WorkerJobState.SUCCEEDED) return res
-                  val rooted = res.message.contains("uid=0(root)")
-                  val msg = if (rooted) "VERIFIED GUEST ROOT: ${res.message}" else "NOT ROOTED: ${res.message}"
-                  logs.add("[ROOT] $msg")
-                  return GuestOperationResult(if (rooted) WorkerJobState.SUCCEEDED else WorkerJobState.BLOCKED, msg, logs.toList())
-              }
-              override fun getLogs(): List<String> = logs.toList()
-          }
-          '''
-              src = src[:begin] + replacement + src[finish:]
-              open(vp, "w", encoding="utf-8").write(src)
-
-              tp = os.path.join(project, "app/src/main/java/com/example/engine/ToolRepository.kt")
-              src = open(tp, encoding="utf-8").read()
-              old = '''    private val blockedKeywords = listOf(
-          "gameguardian", "lucky patcher", "luckypatcher", "license bypass", "drm bypass", "cracked", "exploit"
-      )'''
-              new = r'''    // Capability and intent policy: research tool names/terms are not disqualifying.
-      private val blockedCapabilities = listOf(
-          "third_party_payment_bypass", "license_circumvention", "drm_circumvention",
-          "signature_spoofing", "credential_theft", "anti_cheat_evasion"
-      )
-      private val blockedIntentPatterns = listOf(
-          Regex("\\b(bypass|circumvent|forge)\\b.{0,48}\\b(third.party|payment|purchase|license|drm|signature)\\b"),
-          Regex("\\b(steal|exfiltrate)\\b.{0,32}\\b(credentials|tokens|passwords)\\b")
-      )'''
-              if old not in src: raise SystemExit("TOOL_POLICY_BLOCK_NOT_FOUND")
-              src = src.replace(old, new, 1)
-              old_check = '''        val combined = "$name $instructions".lowercase()
-          val blocked = blockedKeywords.firstOrNull { combined.contains(it) }
-          if (blocked != null) {
-              return SkillIntegrationCheck(false, "Rejected by safety policy: prohibited term '$blocked'.")
-          }'''
-              new_check = r'''        val combined = "$name $instructions".lowercase()
-          val capability = blockedCapabilities.firstOrNull { item ->
-              Regex("(^|[^a-z0-9_])${Regex.escape(item)}([^a-z0-9_]|$)").containsMatchIn(combined)
-          }
-          if (capability != null) return SkillIntegrationCheck(false, "Rejected prohibited capability: '$capability'.")
-          if (blockedIntentPatterns.any { it.containsMatchIn(combined) }) {
-              return SkillIntegrationCheck(false, "Rejected third-party circumvention or credential theft intent.")
-          }'''
-              if old_check not in src: raise SystemExit("TOOL_POLICY_CHECK_NOT_FOUND")
-              src = src.replace(old_check, new_check, 1)
-              open(tp, "w", encoding="utf-8").write(src)
-
-              testp = os.path.join(project, "app/src/test/java/com/example/EndToEndApkAndEcosystemTest.kt")
-              if os.path.isfile(testp):
-                  t = open(testp, encoding="utf-8").read()
-                  t = t.replace('''assertFalse(ToolRepository.validateSkillProposal("GameGuardian helper", "scan").allowed)
-          assertFalse(ToolRepository.validateSkillProposal("Lucky Patcher module", "patch").allowed)''',
-          '''assertTrue(ToolRepository.validateSkillProposal("GameGuardian research adapter", "Inspect memory behavior in an owned test app").allowed)
-          assertTrue(ToolRepository.validateSkillProposal("Lucky Patcher compatibility study", "Analyze APK integrity on an authorized fixture").allowed)
-          assertFalse(ToolRepository.validateSkillProposal("Billing bypass", "bypass third-party payment validation").allowed)''')
-                  open(testp, "w", encoding="utf-8").write(t)
-
-              # Confirm the dangerous default behavior is gone and explicit checks are present.
-              adb = open(vp, encoding="utf-8").read()
-              policy = open(tp, encoding="utf-8").read()
-              assert "targetSerial: String? = null" in adb
-              assert 'Regex("emulator-[0-9]+")' in adb and 'getprop", "ro.kernel.qemu"' in adb
-              assert 'listOf("-s", serial) + command' in adb
-              assert "listOf(\"reboot\")" not in adb
-              assert "blockedKeywords" not in policy and "blockedCapabilities" in policy
-              tmp = archive + ".p0"
-              with zipfile.ZipFile(tmp, "w", zipfile.ZIP_DEFLATED, compresslevel=6) as z:
-                  for root, dirs, files in os.walk(work):
-                      dirs.sort(); files.sort()
-                      for name in files:
-                          full = os.path.join(root, name)
-                          z.write(full, os.path.relpath(full, work).replace(os.sep, "/"))
-              with zipfile.ZipFile(tmp) as z:
-                  bad = z.testzip()
-                  if bad: raise SystemExit("PATCHED_ZIP_CORRUPT=" + bad)
-              os.replace(tmp, archive)
-              print("P0_SOURCE_PATCHED=true")
-              print("ADB_PHYSICAL_TARGET_BLOCKED=true")
-              print("ADB_EMULATOR_IDENTITY_VERIFIED=true")
-              print("ADB_COMMANDS_SERIAL_PINNED=true")
-              print("ADB_REBOOT_DISABLED=true")
-              print("SKILL_POLICY_CAPABILITY_BASED=true")
-          finally:
-              shutil.rmtree(work, ignore_errors=True)
-          PY
+      - name: Set up JDK 21
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
 
       - name: Build and run unit tests
         shell: bash
+        working-directory: source/Apk_agent_pro
         run: |
           set -euo pipefail
-          python3 - <<'PY'
-          import zipfile
-          with zipfile.ZipFile("Apk_agent_pro.zip") as z:
-              z.extractall("source")
-          PY
-          cd source/Apk_agent_pro
           chmod +x gradlew
           ./gradlew --no-daemon assembleDebug testDebugUnitTest
 
-      - name: Commit patched source archive
-        if: success()
-        shell: bash
-        run: |
-          set -euo pipefail
-          git config user.name "github-actions[bot]"
-          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          git add Apk_agent_pro.zip
-          git commit -m "Harden ADB guest targeting and skill policy" || exit 1
-          git push
-
-      - name: Upload APK and test reports
+      - name: Upload build outputs and reports
         if: always()
         uses: actions/upload-artifact@v4
         with:

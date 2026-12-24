@@ -1,0 +1,71 @@
+name: APK Agent Pro project audit and build
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths:
+      - 'Apk_agent_pro.zip'
+      - '.github/workflows/audit-project.yml'
+permissions:
+  contents: read
+jobs:
+  audit:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+      - name: Extract source archive safely
+        shell: bash
+        run: |
+          set -euo pipefail
+          python3 - <<'PY'
+          import zipfile
+          from pathlib import PurePosixPath
+          with zipfile.ZipFile("Apk_agent_pro.zip") as z:
+              bad=z.testzip()
+              if bad: raise SystemExit("ZIP_CORRUPT_ENTRY="+bad)
+              for i in z.infolist():
+                  p=PurePosixPath(i.filename)
+                  if p.is_absolute() or ".." in p.parts:
+                      raise SystemExit("UNSAFE_ARCHIVE_PATH="+i.filename)
+              z.extractall("source")
+          PY
+          test -f source/Apk_agent_pro/settings.gradle.kts
+          test -f source/Apk_agent_pro/app/src/main/AndroidManifest.xml
+      - name: Set up JDK 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - name: Check project structure and potential embedded credentials
+        shell: bash
+        run: |
+          set -euo pipefail
+          cd source/Apk_agent_pro
+          echo "KOTLIN_FILES=$(find app/src -type f -name '*.kt' | wc -l)"
+          echo "JAVA_FILES=$(find app/src -type f -name '*.java' | wc -l)"
+          echo "RESOURCE_FILES=$(find app/src/main/res -type f | wc -l)"
+          echo "TEST_FILES=$(find app/src/test app/src/androidTest -type f 2>/dev/null | wc -l)"
+          echo "PROJECT_MODULES:"
+          sed -n '1,160p' settings.gradle.kts
+          echo "CREDENTIAL_SCAN:"
+          if grep -RIlE '(AIza[0-9A-Za-z_-]{30,}|gh[pousr]_[A-Za-z0-9]{20,}|sk-[A-Za-z0-9_-]{20,}|BEGIN (RSA|OPENSSH|EC) PRIVATE KEY|client_secret[[:space:]]*[:=])' app/src gradle.properties local.properties 2>/dev/null; then
+            echo "POTENTIAL_CREDENTIAL_FILES_FOUND=true"
+          else
+            echo "POTENTIAL_CREDENTIAL_FILES_FOUND=false"
+          fi
+      - name: Run unit tests
+        working-directory: source/Apk_agent_pro
+        run: ./gradlew --no-daemon testDebugUnitTest
+      - name: Build debug APK
+        working-directory: source/Apk_agent_pro
+        run: ./gradlew --no-daemon assembleDebug
+      - name: Upload extracted source and build output for review
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: apk-agent-pro-audit-source
+          path: |
+            source/Apk_agent_pro/
+          if-no-files-found: error
+          retention-days: 7

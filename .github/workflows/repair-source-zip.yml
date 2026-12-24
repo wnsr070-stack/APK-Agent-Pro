@@ -1,0 +1,221 @@
+name: One-time source ZIP repair and audit
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - '.github/workflows/repair-source-zip.yml'
+
+permissions:
+  contents: write
+
+jobs:
+  repair-and-audit:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Repair original source ZIP without losing hidden files
+        shell: bash
+        run: |
+          set -euo pipefail
+          python3 - <<'PY'
+          import os, re, shutil, tempfile, zipfile
+          from pathlib import PurePosixPath
+          archive = "Apk_agent_pro.zip"
+          if not os.path.isfile(archive):
+              raise SystemExit("SOURCE_ARCHIVE_NOT_FOUND")
+          work = tempfile.mkdtemp(prefix="apk-agent-repair-")
+          try:
+              with zipfile.ZipFile(archive, "r") as z:
+                  bad = z.testzip()
+                  if bad:
+                      raise SystemExit("SOURCE_ZIP_CORRUPT_ENTRY=" + bad)
+                  for info in z.infolist():
+                      p = PurePosixPath(info.filename)
+                      if p.is_absolute() or ".." in p.parts:
+                          raise SystemExit("UNSAFE_ARCHIVE_PATH=" + info.filename)
+                  z.extractall(work)
+
+              matches = []
+              for root, dirs, files in os.walk(work):
+                  if "settings.gradle.kts" in files and "build.gradle.kts" in files:
+                      if os.path.isfile(os.path.join(root, "app", "build.gradle.kts")):
+                          matches.append(root)
+              if len(matches) != 1:
+                  raise SystemExit("PROJECT_ROOT_MATCH_COUNT=" + str(len(matches)))
+              project = matches[0]
+
+              app_gradle = os.path.join(project, "app", "build.gradle.kts")
+              with open(app_gradle, encoding="utf-8") as f:
+                  s = f.read()
+              s, n_plugin = re.subn(r"(?m)^\\s*alias\\(libs\\.plugins\\.secrets\\)\\s*\\n", "", s)
+              # Remove only the top-level secrets { ... } configuration block.
+              start_match = re.search(r"(?m)^secrets\\s*\\{", s)
+              n_block = 0
+              if start_match:
+                  i = start_match.start()
+                  brace = s.find("{", start_match.start())
+                  depth = 0
+                  end = None
+                  for j in range(brace, len(s)):
+                      if s[j] == "{": depth += 1
+                      elif s[j] == "}":
+                          depth -= 1
+                          if depth == 0:
+                              end = j + 1
+                              break
+                  if end is None:
+                      raise SystemExit("UNBALANCED_SECRETS_BLOCK")
+                  while end < len(s) and s[end] in " \\t": end += 1
+                  if end < len(s) and s[end] == "\\n": end += 1
+                  s = s[:i] + s[end:]
+                  n_block = 1
+              with open(app_gradle, "w", encoding="utf-8", newline="") as f:
+                  f.write(s)
+
+              root_gradle = os.path.join(project, "build.gradle.kts")
+              with open(root_gradle, encoding="utf-8") as f:
+                  s = f.read()
+              s, n_root = re.subn(r"(?m)^\\s*alias\\(libs\\.plugins\\.secrets\\)\\s+apply\\s+false\\s*\\n", "", s)
+              with open(root_gradle, "w", encoding="utf-8", newline="") as f:
+                  f.write(s)
+
+              toml = os.path.join(project, "gradle", "libs.versions.toml")
+              with open(toml, encoding="utf-8") as f:
+                  s = f.read()
+              s, n_version = re.subn(r"(?m)^\\s*secretsGradlePlugin\\s*=.*\\n", "", s)
+              s, n_alias = re.subn(r"(?m)^\\s*secrets\\s*=\\s*\\{[^\\n]*secrets-gradle-plugin[^\\n]*\\}\\s*\\n", "", s)
+              with open(toml, "w", encoding="utf-8", newline="") as f:
+                  f.write(s)
+
+              # Update README only when the old template instruction is present.
+              readme = os.path.join(project, "README.md")
+              if os.path.isfile(readme):
+                  with open(readme, encoding="utf-8") as f:
+                      r = f.read()
+                  r = re.sub(r"(?im)^.*(?:\\.env\\.example|GEMINI_API_KEY).*$\\n?", "", r)
+                  with open(readme, "w", encoding="utf-8", newline="") as f:
+                      f.write(r)
+
+              # Verify removed configuration and required project files.
+              for rel in ("app/build.gradle.kts", "build.gradle.kts", "gradle/libs.versions.toml"):
+                  data = open(os.path.join(project, rel), encoding="utf-8").read()
+                  if "libs.plugins.secrets" in data or "secretsGradlePlugin" in data or "secrets {" in data or "secrets-gradle-plugin" in data:
+                      raise SystemExit("SECRETS_PLUGIN_REFERENCE_REMAINS=" + rel)
+              for rel in ("settings.gradle.kts", "gradlew", "app/src/main/AndroidManifest.xml"):
+                  if not os.path.isfile(os.path.join(project, rel)):
+                      raise SystemExit("REQUIRED_PROJECT_FILE_MISSING=" + rel)
+
+              tmp_zip = archive + ".repaired"
+              with zipfile.ZipFile(tmp_zip, "w", compression=zipfile.ZIP_DEFLATED, compresslevel=6) as z:
+                  for root, dirs, files in os.walk(work):
+                      dirs.sort()
+                      files.sort()
+                      for name in files:
+                          full = os.path.join(root, name)
+                          rel = os.path.relpath(full, work).replace(os.sep, "/")
+                          z.write(full, rel)
+              with zipfile.ZipFile(tmp_zip, "r") as z:
+                  bad = z.testzip()
+                  if bad:
+                      raise SystemExit("REPAIRED_ZIP_CORRUPT_ENTRY=" + bad)
+                  count = len(z.infolist())
+                  hidden = sum(1 for x in z.namelist() if any(part.startswith(".") for part in PurePosixPath(x).parts))
+              os.replace(tmp_zip, archive)
+              print("REPAIR_OK=true")
+              print("PROJECT_ROOT=" + os.path.relpath(project, work))
+              print("REMOVED_APP_PLUGIN_LINES=" + str(n_plugin))
+              print("REMOVED_APP_SECRETS_BLOCK=" + str(n_block))
+              print("REMOVED_ROOT_PLUGIN_LINES=" + str(n_root))
+              print("REMOVED_VERSION_ENTRIES=" + str(n_version))
+              print("REMOVED_PLUGIN_ALIASES=" + str(n_alias))
+              print("ZIP_ENTRIES=" + str(count))
+              print("HIDDEN_PATH_ENTRIES_PRESERVED=" + str(hidden))
+              print("ZIP_BYTES=" + str(os.path.getsize(archive)))
+          finally:
+              shutil.rmtree(work, ignore_errors=True)
+          PY
+
+      - name: Commit repaired source archive
+        shell: bash
+        run: |
+          set -euo pipefail
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add Apk_agent_pro.zip
+          if git diff --cached --quiet; then
+            echo "NO_ARCHIVE_CHANGES"
+            exit 1
+          fi
+          git commit -m "Repair source ZIP by removing unused Secrets Gradle plugin"
+          git push
+
+      - name: Extract repaired source for audit
+        shell: bash
+        run: |
+          set -euo pipefail
+          python3 - <<'PY'
+          import zipfile
+          from pathlib import PurePosixPath
+          with zipfile.ZipFile("Apk_agent_pro.zip") as z:
+              bad=z.testzip()
+              if bad: raise SystemExit("REPAIRED_ZIP_CORRUPT_ENTRY="+bad)
+              for i in z.infolist():
+                  p=PurePosixPath(i.filename)
+                  if p.is_absolute() or ".." in p.parts:
+                      raise SystemExit("UNSAFE_ARCHIVE_PATH="+i.filename)
+              z.extractall("source")
+          PY
+          test -f source/Apk_agent_pro/settings.gradle.kts
+
+      - name: Set up JDK 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - name: Check project and credential indicators
+        working-directory: source/Apk_agent_pro
+        shell: bash
+        run: |
+          set -euo pipefail
+          echo "KOTLIN_FILES=$(find app/src -type f -name '*.kt' | wc -l)"
+          echo "JAVA_FILES=$(find app/src -type f -name '*.java' | wc -l)"
+          echo "RESOURCE_FILES=$(find app/src/main/res -type f | wc -l)"
+          echo "TEST_FILES=$(find app/src/test app/src/androidTest -type f 2>/dev/null | wc -l)"
+          if grep -RIlE '(AIza[0-9A-Za-z_-]{30,}|gh[pousr]_[A-Za-z0-9]{20,}|sk-[A-Za-z0-9_-]{20,}|BEGIN (RSA|OPENSSH|EC) PRIVATE KEY|client_secret[[:space:]]*[:=])' app/src gradle.properties local.properties 2>/dev/null; then
+            echo "POTENTIAL_CREDENTIAL_FILES_FOUND=true"
+          else
+            echo "POTENTIAL_CREDENTIAL_FILES_FOUND=false"
+          fi
+          if grep -RInE 'libs\\.plugins\\.secrets|secretsGradlePlugin|secrets-gradle-plugin|^secrets[[:space:]]*\\{' app/build.gradle.kts build.gradle.kts gradle/libs.versions.toml; then
+            echo "SECRETS_PLUGIN_REFERENCE_REMAINS=true"
+            exit 1
+          fi
+          echo "SECRETS_PLUGIN_REFERENCE_REMAINS=false"
+
+      - name: Make Gradle wrapper executable
+        working-directory: source/Apk_agent_pro
+        run: chmod +x gradlew
+
+      - name: Run unit tests
+        working-directory: source/Apk_agent_pro
+        run: ./gradlew --no-daemon testDebugUnitTest
+
+      - name: Build debug APK
+        working-directory: source/Apk_agent_pro
+        run: ./gradlew --no-daemon assembleDebug
+
+      - name: Upload repaired source and APK
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: apk-agent-pro-repaired-audit
+          path: |
+            source/Apk_agent_pro/
+          if-no-files-found: error
+          retention-days: 7

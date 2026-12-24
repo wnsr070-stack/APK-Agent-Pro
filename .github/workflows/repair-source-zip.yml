@@ -52,9 +52,9 @@ jobs:
               app_gradle = os.path.join(project, "app", "build.gradle.kts")
               with open(app_gradle, encoding="utf-8") as f:
                   s = f.read()
-              s, n_plugin = re.subn(r"(?m)^\\s*alias\\(libs\\.plugins\\.secrets\\)\\s*\\n", "", s)
+              s, n_plugin = re.subn(r"(?m)^\s*alias\(libs\.plugins\.secrets\)\s*\n", "", s)
               # Remove only the top-level secrets { ... } configuration block.
-              start_match = re.search(r"(?m)^secrets\\s*\\{", s)
+              start_match = re.search(r"(?m)^secrets\s*\{", s)
               n_block = 0
               if start_match:
                   i = start_match.start()
@@ -70,8 +70,8 @@ jobs:
                               break
                   if end is None:
                       raise SystemExit("UNBALANCED_SECRETS_BLOCK")
-                  while end < len(s) and s[end] in " \\t": end += 1
-                  if end < len(s) and s[end] == "\\n": end += 1
+                  while end < len(s) and s[end] in " \t": end += 1
+                  if end < len(s) and s[end] == "\n": end += 1
                   s = s[:i] + s[end:]
                   n_block = 1
               with open(app_gradle, "w", encoding="utf-8", newline="") as f:
@@ -80,15 +80,15 @@ jobs:
               root_gradle = os.path.join(project, "build.gradle.kts")
               with open(root_gradle, encoding="utf-8") as f:
                   s = f.read()
-              s, n_root = re.subn(r"(?m)^\\s*alias\\(libs\\.plugins\\.secrets\\)\\s+apply\\s+false\\s*\\n", "", s)
+              s, n_root = re.subn(r"(?m)^\s*alias\(libs\.plugins\.secrets\)\s+apply\s+false\s*\n", "", s)
               with open(root_gradle, "w", encoding="utf-8", newline="") as f:
                   f.write(s)
 
               toml = os.path.join(project, "gradle", "libs.versions.toml")
               with open(toml, encoding="utf-8") as f:
                   s = f.read()
-              s, n_version = re.subn(r"(?m)^\\s*secretsGradlePlugin\\s*=.*\\n", "", s)
-              s, n_alias = re.subn(r"(?m)^\\s*secrets\\s*=\\s*\\{[^\\n]*secrets-gradle-plugin[^\\n]*\\}\\s*\\n", "", s)
+              s, n_version = re.subn(r"(?m)^\s*secretsGradlePlugin\s*=.*\n", "", s)
+              s, n_alias = re.subn(r"(?m)^\s*secrets\s*=\s*\{[^\n]*secrets-gradle-plugin[^\n]*\}\s*\n", "", s)
               with open(toml, "w", encoding="utf-8", newline="") as f:
                   f.write(s)
 
@@ -97,7 +97,7 @@ jobs:
               if os.path.isfile(readme):
                   with open(readme, encoding="utf-8") as f:
                       r = f.read()
-                  r = re.sub(r"(?im)^.*(?:\\.env\\.example|GEMINI_API_KEY).*$\\n?", "", r)
+                  r = re.sub(r"(?im)^.*(?:\.env\.example|GEMINI_API_KEY).*$\n?", "", r)
                   with open(readme, "w", encoding="utf-8", newline="") as f:
                       f.write(r)
 
@@ -192,7 +192,7 @@ jobs:
           else
             echo "POTENTIAL_CREDENTIAL_FILES_FOUND=false"
           fi
-          if grep -RInE 'libs\\.plugins\\.secrets|secretsGradlePlugin|secrets-gradle-plugin|^secrets[[:space:]]*\\{' app/build.gradle.kts build.gradle.kts gradle/libs.versions.toml; then
+          if grep -RInE 'libs\.plugins\.secrets|secretsGradlePlugin|secrets-gradle-plugin|^secrets[[:space:]]*\{' app/build.gradle.kts build.gradle.kts gradle/libs.versions.toml; then
             echo "SECRETS_PLUGIN_REFERENCE_REMAINS=true"
             exit 1
           fi

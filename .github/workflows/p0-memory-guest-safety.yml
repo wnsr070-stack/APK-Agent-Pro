@@ -74,7 +74,7 @@ jobs:
         shell: bash
         working-directory: source/Apk_agent_pro
         env:
-          JAVA_TOOL_OPTIONS: -Drobolectric.dependency.repo.url=https://repo.maven.apache.org/maven2
+          JAVA_TOOL_OPTIONS: -Drobolectric.dependency.repo.url=https://maven-central.storage-download.googleapis.com/maven2
         run: |
           set -euo pipefail
           chmod +x gradlew

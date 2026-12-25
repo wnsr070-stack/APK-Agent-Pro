@@ -38,6 +38,8 @@ replace_once(models, "    val manifestComponents: List<ManifestComponentAnalysis
 """    val manifestComponents: List<ManifestComponentAnalysis> = emptyList(),
     val archiveSafety: ArchiveSafetyReport? = null""", "val archiveSafety: ArchiveSafetyReport?", "report-archive-safety-field")
 
+replace_once(engine, "import com.example.domain.model.ApkAnalysisReport\\n", "import com.example.domain.model.ApkAnalysisReport\\nimport com.example.domain.model.ArchiveSafetyReport\\n", "import com.example.domain.model.ArchiveSafetyReport", "archive-safety-model-import")
+
 replace_once(engine, "        var hasObfuscatedHint = false",
 """        var hasObfuscatedHint = false
         val seenArchiveNames = mutableSetOf<String>()

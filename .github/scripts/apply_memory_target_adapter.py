@@ -127,7 +127,7 @@ class AuthorizedMemoryTargetAdapter(
             before == null -> "Variable is not in the target allowlist"
             !before.writable -> "Variable is read-only"
             before.type != type -> "Value type mismatch"
-            !isValidValue(type, newValue.trim()) -> "Invalid value for \${type.name}"
+            !isValidValue(type, newValue.trim()) -> "Invalid value for ${type.name}"
             else -> null
         }
         if (reason != null) {
@@ -147,7 +147,7 @@ class AuthorizedMemoryTargetAdapter(
         MemoryValueType.INT32 -> value.toIntOrNull() != null
         MemoryValueType.FLOAT32 -> value.toFloatOrNull()?.isFinite() == true
         MemoryValueType.DOUBLE64 -> value.toDoubleOrNull()?.isFinite() == true
-        MemoryValueType.BYTES -> value.isNotBlank() && value.split(Regex("[\\\\s,:-]+")).all { it.matches(Regex("[0-9a-fA-F]{1,2}")) }
+        MemoryValueType.BYTES -> value.isNotBlank() && value.split(Regex("[\\s,:-]+")).all { it.matches(Regex("[0-9a-fA-F]{1,2}")) }
     }
 }
 
@@ -254,6 +254,9 @@ class MemoryTargetAdapterTest {
         assertFalse(bridge.write("player.hp", MemoryValueType.FLOAT32, "1.5"))
         assertFalse(bridge.write("movement.speed", MemoryValueType.FLOAT32, "Infinity"))
         assertFalse(bridge.write("debug.feature_flag", MemoryValueType.INT32, "2"))
+        assertTrue(bridge.auditLog().takeLast(3).first().detail.contains("FLOAT32"))
+        assertTrue(bridge.searchExact("GG", MemoryValueType.BYTES).isEmpty())
+        assertTrue(bridge.searchExact("FF 0A", MemoryValueType.BYTES).isEmpty())
         assertEquals("100", target.stateSnapshot()["player.hp"])
         assertEquals("0", target.stateSnapshot()["debug.feature_flag"])
     }

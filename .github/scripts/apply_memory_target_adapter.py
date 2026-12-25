@@ -254,7 +254,7 @@ class MemoryTargetAdapterTest {
         assertFalse(bridge.write("player.hp", MemoryValueType.FLOAT32, "1.5"))
         assertFalse(bridge.write("movement.speed", MemoryValueType.FLOAT32, "Infinity"))
         assertFalse(bridge.write("debug.feature_flag", MemoryValueType.INT32, "2"))
-        assertTrue(bridge.auditLog().takeLast(3).first().detail.contains("FLOAT32"))
+        assertEquals("Value type mismatch", bridge.auditLog().takeLast(3).first().detail)
         assertTrue(bridge.searchExact("GG", MemoryValueType.BYTES).isEmpty())
         assertTrue(bridge.searchExact("FF 0A", MemoryValueType.BYTES).isEmpty())
         assertEquals("100", target.stateSnapshot()["player.hp"])

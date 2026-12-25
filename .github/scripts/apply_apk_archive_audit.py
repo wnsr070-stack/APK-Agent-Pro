@@ -38,7 +38,6 @@ replace_once(models, "    val manifestComponents: List<ManifestComponentAnalysis
 """    val manifestComponents: List<ManifestComponentAnalysis> = emptyList(),
     val archiveSafety: ArchiveSafetyReport? = null""", "val archiveSafety: ArchiveSafetyReport?", "report-archive-safety-field")
 
-replace_once(engine, "import com.example.domain.model.ApkAnalysisReport\\n", "import com.example.domain.model.ApkAnalysisReport\\nimport com.example.domain.model.ArchiveSafetyReport\\n", "import com.example.domain.model.ArchiveSafetyReport", "archive-safety-model-import")
 
 replace_once(engine, "        var hasObfuscatedHint = false",
 """        var hasObfuscatedHint = false
@@ -72,7 +71,7 @@ replace_once(engine, "                    val e = enum.nextElement()\n          
                     if (e.isDirectory) continue""", "val normalizedName", "archive-entry-audit")
 
 replace_once(engine, "        val exportedCount = manifestComponents.count { it.exported }",
-"""        val archiveSafety = ArchiveSafetyReport(
+"""        val archiveSafety = com.example.domain.model.ArchiveSafetyReport(
             duplicateEntries = duplicateArchiveNames.toList(),
             unsafePaths = unsafeArchivePaths.toList(),
             oversizedEntries = oversizedArchiveEntries.toList(),

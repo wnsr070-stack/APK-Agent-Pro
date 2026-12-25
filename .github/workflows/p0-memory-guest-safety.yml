@@ -38,7 +38,6 @@ jobs:
           set -euo pipefail
           python3 .github/scripts/apply_source_overrides.py source/Apk_agent_pro
           python3 .github/scripts/apply_dex_merge.py source/Apk_agent_pro
-          python3 .github/scripts/apply_dex_merge.py source/Apk_agent_pro
 
       - name: Upload extracted source snapshot for P0 review
         if: always()

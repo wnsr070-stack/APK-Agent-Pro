@@ -367,14 +367,11 @@ replace_once(p,
     ): ProviderCallResult = withContext(Dispatchers.IO) {''',
 "Conversation history API")
 value = p.read_text(encoding="utf-8")
-replace_once(p,
-'''config.modelName, config.freeModelMode, systemPrompt, userPrompt)''',
-'''config.modelName, config.freeModelMode, systemPrompt, userPrompt, conversationHistory)''',
-"Primary chat history forwarding")
-replace_once(p,
-'''config.modelName, config.freeModelMode, systemPrompt, userPrompt)''',
-'''config.modelName, config.freeModelMode, systemPrompt, userPrompt, conversationHistory)''',
-"Fallback chat history forwarding")
+old_call = "config.modelName, config.freeModelMode, systemPrompt, userPrompt)"
+new_call = "config.modelName, config.freeModelMode, systemPrompt, userPrompt, conversationHistory)"
+if value.count(old_call) != 2: raise SystemExit("Expected primary and fallback chat calls, found " + str(value.count(old_call)))
+value = value.replace(old_call, new_call)
+p.write_text(value, encoding="utf-8")
 replace_once(p,
 '''        systemPrompt: String,
         userPrompt: String

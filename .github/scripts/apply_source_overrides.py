@@ -426,7 +426,6 @@ replace_once(p,
                     conversationHistory
                 )''',
 "Egyptian Arabic conversational provider")
-p.write_text(value, encoding="utf-8")
 
 # Catch colloquial Egyptian imperatives commonly used to ask the assistant to act.
 p = src / "agent/AgentCoordinator.kt"
@@ -435,7 +434,6 @@ replace_once(p,
 '''|صدّر|صدري|وقّع|وقعي)"''',
 '''|صدّر|صدري|وقّع|وقعي|شوف|شوفي|بص|بصي|اعمل|اعملي|ابدأ|ابدئي|نفّذ|نفذي|هات|هاتلي|ورّيني|وريني|شيّك|شيكي|كمّل|كملي)"''',
 "Colloquial Egyptian action routing")
-p.write_text(value, encoding="utf-8")
 
 # Make consent explicit for the whole chat context, not just an inspection summary.
 p = src / "ui/screens/WorkspaceScreen.kt"
@@ -444,7 +442,6 @@ replace_once(p,
 '''if (isAr) "السماح بإرسال ملخص الفحص إلى مزود AI المهيّأ" else "Allow sending scan summary to AI Provider"''',
 '''if (isAr) "أوافق على إرسال رسالتي وسياق المحادثة الأخير إلى مزود الذكاء الاصطناعي" else "Allow sending my message and recent chat context to the configured AI provider"''',
 "Explicit chat privacy consent label")
-p.write_text(value, encoding="utf-8")
 
 # Add focused routing tests for colloquial Egyptian requests.
 p = test_dir / "CoordinatorRoutingAndP0Test.kt"
@@ -458,7 +455,20 @@ replace_once(p,
         assertTrue(AgentRequestRouter.isOperationalRequest("كملي إصلاح المشكلة"))
         assertTrue(AgentRequestRouter.localConversationReply("hello", true).contains("أهلاً"))''',
 "Colloquial routing tests")
-p.write_text(value, encoding="utf-8")
+
+
+
+# Keep all Arabic fallback and task-oriented AI responses in natural Egyptian Arabic.
+p = src / "agent/AgentCoordinator.kt"
+value = p.read_text(encoding="utf-8")
+replace_once(p,
+'''            "فهمت سؤالك. للإجابة المعرفية المفتوحة فعّل مزود الذكاء الاصطناعي من الإعدادات واسمح بإرسال الرسالة إليه. لم أشغّل الوكلاء ولم أغيّر ملفات."''',
+'''            "فاهم سؤالك. عشان أقدر أرد عليك بشكل طبيعي وأكمل معاك الكلام، فعّل مزود الذكاء الاصطناعي من الإعدادات واسمح بإرسال الرسالة. من غيره مش هقدر أجاوب الأسئلة المفتوحة، ومش هشغّل أي وكيل من نفسي."''',
+"Egyptian local chat fallback")
+replace_once(p,
+'''                systemPrompt = "You are APK Agent Pro, a concise Android security & static analysis assistant. Never claim actions you did not execute.",''',
+'''                systemPrompt = "أنت APK Agent Pro، مساعد أمني وتقني بيتكلم بالمصري الطبيعي. اشرح النتائج بوضوح وبأسلوب محادثة مصري، وميّز بين اللي اتفحص فعلاً واللي لسه محتاج اختبار. ممنوع تدّعي تنفيذ إجراء لم يحدث. اختبارات الأمن تكون على تطبيقات مملوكة للمستخدم أو مصرح بها فقط، وممنوع المساعدة في تجاوز مشتريات أو تراخيص تطبيقات الغير.",''',
+"Egyptian operational AI response style")
 
 print("CHAT_UPGRADE_APPLIED=EGYPTIAN_ARABIC_MULTI_TURN_CONSENT_AND_ROUTING")
 

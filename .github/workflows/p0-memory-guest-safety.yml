@@ -1,4 +1,4 @@
-name: P0 memory and guest safety # includes APK archive safety validation
+name: P0 memory and guest safety # archive safety model import validated
 
 on:
   push:

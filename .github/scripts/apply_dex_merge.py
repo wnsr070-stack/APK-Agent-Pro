@@ -53,7 +53,7 @@ object DexMergeEngine {
                     val entry = zip.getEntry(name) ?: error("Missing DEX entry: $name")
                     val file = File.createTempFile("apk_original_", ".dex")
                     tempFiles += file
-                    zip.getInputStream(entry).use { input -> file.outputStream().use(input::copyTo) }
+                    zip.getInputStream(entry).use { input -> file.outputStream().use { output -> input.copyTo(output) } }
                     sourceDexes[name] = DexFileFactory.loadDexFile(file, Opcodes.forApi(apiLevel)).classes
                 }
             }

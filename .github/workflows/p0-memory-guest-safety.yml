@@ -8,6 +8,7 @@ on:
       - .github/workflows/p0-memory-guest-safety.yml
       - Apk_agent_pro.zip
       - .github/scripts/apply_source_overrides.py
+      - .github/scripts/apply_dex_merge.py
 
 permissions:
   contents: write
@@ -35,6 +36,7 @@ jobs:
         run: |
           set -euo pipefail
           python3 .github/scripts/apply_source_overrides.py source/Apk_agent_pro
+          python3 .github/scripts/apply_dex_merge.py source/Apk_agent_pro
 
       - name: Upload extracted source snapshot for P0 review
         if: always()

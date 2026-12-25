@@ -51,10 +51,10 @@ replace_once(engine, "        var hasObfuscatedHint = false",
 replace_once(engine, "                    val e = enum.nextElement()\n                    if (e.isDirectory) continue",
 """                    val e = enum.nextElement()
                     archiveSafetyEntryCount++
-                    val normalizedName = e.name.replace('\\\\', '/')
+                    val normalizedName = e.name.replace('\\', '/')
                     if (!seenArchiveNames.add(normalizedName)) duplicateArchiveNames.add(normalizedName)
                     val pathParts = normalizedName.split('/')
-                    if (normalizedName.startsWith('/') || normalizedName.startsWith('\\\\') ||
+                    if (normalizedName.startsWith('/') || normalizedName.startsWith('\\') ||
                         Regex("^[A-Za-z]:").containsMatchIn(normalizedName) ||
                         pathParts.any { it == ".." } || normalizedName.indexOf(0.toChar()) >= 0) {
                         unsafeArchivePaths.add(e.name)

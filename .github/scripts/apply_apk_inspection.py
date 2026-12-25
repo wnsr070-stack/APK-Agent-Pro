@@ -150,7 +150,7 @@ replace_once(tests, "    @Before\n    fun setup() {", """    @Test
                 name = "com.sample.DataProvider"
                 exported = false
                 enabled = true
-                permission = "com.sample.READ_DATA"
+                readPermission = "com.sample.READ_DATA"
             })
         }
         val components = apkEngine.extractManifestComponents(info)

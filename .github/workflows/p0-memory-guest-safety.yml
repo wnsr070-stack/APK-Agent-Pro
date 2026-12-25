@@ -14,6 +14,7 @@ on:
       - .github/scripts/apply_memory_target_adapter.py
       - .github/scripts/apply_apk_repair.py
       - .github/scripts/apply_apk_inspection.py
+      - .github/scripts/apply_apk_archive_audit.py
       - .github/scripts/archive_safety.py
 
 permissions:
@@ -46,6 +47,7 @@ jobs:
           python3 .github/scripts/apply_memory_target_adapter.py source/Apk_agent_pro
           python3 .github/scripts/apply_apk_repair.py source/Apk_agent_pro
           python3 .github/scripts/apply_apk_inspection.py source/Apk_agent_pro
+          python3 .github/scripts/apply_apk_archive_audit.py source/Apk_agent_pro
 
       - name: Upload extracted source snapshot for P0 review
         if: always()

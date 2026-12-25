@@ -193,3 +193,264 @@ replace_once_or_already(test_file, anchor, tests + anchor,
     "fun patchEngineRejectsDuplicateMatches()", "duplicate-and-blank-regression-tests")
 
 print("APK_REPAIR_OVERRIDE_APPLIED=true")
+
+
+# P0 closeout: align stored ZIP payloads before signing, verify the signed archive,
+# and exercise a complete multidex -> repack -> sign -> reopen round trip.
+signing_file = base / "engine/ApkSigningEngine.kt"
+signing = signing_file.read_text(encoding="utf-8")
+
+if "class CountingZipOutputStream" not in signing:
+    imports = "import java.io.FileOutputStream\n"
+    if imports not in signing:
+        raise SystemExit("APK signing import anchor missing")
+    signing = signing.replace(imports, imports + "import java.io.FilterOutputStream\nimport java.io.OutputStream\nimport java.io.RandomAccessFile\n", 1)
+
+    helper = r'''private class CountingZipOutputStream(output: OutputStream) : FilterOutputStream(output) {
+    var bytesWritten: Long = 0L
+        private set
+    override fun write(value: Int) {
+        out.write(value)
+        bytesWritten++
+    }
+    override fun write(buffer: ByteArray, offset: Int, length: Int) {
+        out.write(buffer, offset, length)
+        bytesWritten += length.toLong()
+    }
+}
+
+data class ZipAlignmentVerificationResult(
+    val isAligned: Boolean,
+    val checkedStoredEntries: Int,
+    val misalignedEntries: List<String>,
+    val message: String
+)
+
+'''
+    signing = signing.replace("object ApkSigningEngine {", helper + "object ApkSigningEngine {", 1)
+
+if "fun verifyZipAlignment(" not in signing:
+    alignment_api = r'''    fun verifyZipAlignment(apkFile: File, alignment: Int = 4): ZipAlignmentVerificationResult {
+        if (!apkFile.isFile || !apkFile.canRead() || alignment < 2) {
+            return ZipAlignmentVerificationResult(false, 0, emptyList(), "APK unreadable or invalid alignment.")
+        }
+        return runCatching {
+            RandomAccessFile(apkFile, "r").use { raf ->
+                fun u16(offset: Long): Int {
+                    raf.seek(offset)
+                    val a = raf.read()
+                    val b = raf.read()
+                    require(a >= 0 && b >= 0) { "Unexpected EOF reading ZIP16." }
+                    return a or (b shl 8)
+                }
+                fun u32(offset: Long): Long {
+                    raf.seek(offset)
+                    val a = raf.read()
+                    val b = raf.read()
+                    val c = raf.read()
+                    val d = raf.read()
+                    require(a >= 0 && b >= 0 && c >= 0 && d >= 0) { "Unexpected EOF reading ZIP32." }
+                    return a.toLong() or (b.toLong() shl 8) or (c.toLong() shl 16) or (d.toLong() shl 24)
+                }
+                val lowerBound = (raf.length() - 22L - 65535L).coerceAtLeast(0L)
+                var eocd = -1L
+                var cursor = raf.length() - 22L
+                while (cursor >= lowerBound) {
+                    if (u32(cursor) == 0x06054b50L) { eocd = cursor; break }
+                    cursor--
+                }
+                require(eocd >= 0L) { "ZIP end-of-central-directory record not found." }
+                val entries = u16(eocd + 10L)
+                val centralOffset = u32(eocd + 16L)
+                require(entries != 0xffff && centralOffset != 0xffffffffL) { "ZIP64 APK alignment verification is not supported." }
+                var central = centralOffset
+                var checked = 0
+                val bad = mutableListOf<String>()
+                repeat(entries) {
+                    require(u32(central) == 0x02014b50L) { "Invalid ZIP central-directory entry." }
+                    val method = u16(central + 10L)
+                    val nameLength = u16(central + 28L)
+                    val extraLength = u16(central + 30L)
+                    val commentLength = u16(central + 32L)
+                    val localOffset = u32(central + 42L)
+                    val nameBytes = ByteArray(nameLength)
+                    raf.seek(central + 46L)
+                    raf.readFully(nameBytes)
+                    val name = nameBytes.toString(Charsets.UTF_8)
+                    if (method == ZipEntry.STORED && !name.endsWith("/")) {
+                        require(u32(localOffset) == 0x04034b50L) { "Invalid local ZIP header for " + name }
+                        val localNameLength = u16(localOffset + 26L)
+                        val localExtraLength = u16(localOffset + 28L)
+                        val dataOffset = localOffset + 30L + localNameLength + localExtraLength
+                        checked++
+                        if (dataOffset % alignment.toLong() != 0L) bad += name + "@" + dataOffset
+                    }
+                    central += 46L + nameLength + extraLength + commentLength
+                }
+                ZipAlignmentVerificationResult(
+                    bad.isEmpty(), checked, bad,
+                    if (bad.isEmpty()) "All " + checked + " stored entries are aligned to " + alignment + " bytes."
+                    else "Misaligned stored entries: " + bad.joinToString()
+                )
+            }
+        }.getOrElse {
+            ZipAlignmentVerificationResult(false, 0, emptyList(), it.localizedMessage ?: "ZIP alignment verification failed.")
+        }
+    }
+
+    private fun putAlignedEntry(
+        zip: ZipOutputStream,
+        counter: CountingZipOutputStream,
+        entry: ZipEntry,
+        alignment: Int
+    ) {
+        if (entry.method == ZipEntry.STORED && alignment > 1) {
+            val nameLength = entry.name.toByteArray(Charsets.UTF_8).size
+            val padding = ((alignment - ((counter.bytesWritten + 30L + nameLength + 4L) % alignment)) % alignment).toInt()
+            if (padding > 0) {
+                val extra = ByteArray(4 + padding)
+                extra[0] = 0x35
+                extra[1] = 0xD9.toByte()
+                extra[2] = (padding and 0xff).toByte()
+                extra[3] = ((padding ushr 8) and 0xff).toByte()
+                entry.extra = extra
+            }
+        }
+        zip.putNextEntry(entry)
+    }
+
+'''
+    signing = signing.replace("    fun verifyApkSignature(apkFile: File): ApkVerificationResult {", alignment_api + "    fun verifyApkSignature(apkFile: File): ApkVerificationResult {", 1)
+
+old = "                ZipOutputStream(FileOutputStream(unsignedTemp)).use { zos ->"
+new = "                val countedOutput = CountingZipOutputStream(FileOutputStream(unsignedTemp))\n                ZipOutputStream(countedOutput).use { zos ->"
+if old in signing:
+    signing = signing.replace(old, new, 1)
+elif "ZipOutputStream(countedOutput).use { zos ->" not in signing:
+    raise SystemExit("ZIP writer anchor mismatch")
+
+old = "                        zos.putNextEntry(outEntry)\n                        zos.write(bytesToWrite)"
+new = "                        putAlignedEntry(zos, countedOutput, outEntry, if (outEntry.method == ZipEntry.STORED) 4 else 1)\n                        zos.write(bytesToWrite)"
+if old in signing:
+    signing = signing.replace(old, new, 1)
+elif "putAlignedEntry(zos, countedOutput, outEntry" not in signing:
+    raise SystemExit("Stored-entry write anchor mismatch")
+
+old = '''            val verified = verifyApkSignature(outputApk)
+            if (!verified.isVerified) {'''
+new = '''            val alignmentCheck = verifyZipAlignment(outputApk, 4)
+            if (!alignmentCheck.isAligned) {
+                outputApk.delete()
+                return blockedResult("Signed APK failed ZIP alignment verification: " + alignmentCheck.message, origVerify.certSha256)
+            }
+            val verified = verifyApkSignature(outputApk)
+            if (!verified.isVerified) {'''
+if old in signing:
+    signing = signing.replace(old, new, 1)
+elif "val alignmentCheck = verifyZipAlignment(outputApk, 4)" not in signing:
+    raise SystemExit("Post-sign verification anchor mismatch")
+
+signing_file.write_text(signing, encoding="utf-8")
+print("APK_SIGNING_ZIPALIGN_IMPLEMENTED=true")
+
+e2e_file = root / "app/src/test/java/com/example/EndToEndApkAndEcosystemTest.kt"
+e2e = e2e_file.read_text(encoding="utf-8")
+if "fun multidexMergeRepackSignRoundTrip_preservesClassesAndVerifiesAlignment()" not in e2e:
+    test = r'''    @Test
+    fun multidexMergeRepackSignRoundTrip_preservesClassesAndVerifiesAlignment() {
+        val dir = tempFolder.newFolder("multidex_round_trip")
+        fun assembleDex(folderName: String, definitions: Map<String, String>): File {
+            val folder = File(dir, folderName).apply { mkdirs() }
+            val smaliFiles = definitions.map { (descriptor, methodName) ->
+                File(folder, descriptor.removePrefix("L").removeSuffix(";") + ".smali").apply {
+                    parentFile?.mkdirs()
+                    writeText(
+                        ".class public " + descriptor + "\n" +
+                            ".super Ljava/lang/Object;\n" +
+                            ".method public static " + methodName + "()V\n" +
+                            "    .registers 0\n    return-void\n.end method\n"
+                    )
+                }
+            }
+            val dex = File(dir, folderName + ".dex")
+            val result = com.example.engine.DexSmaliEngine.assembleSmaliToDex(smaliFiles, dex, 34)
+            assertTrue("DEX assembly failed: " + result.error, result.success)
+            return dex
+        }
+
+        val primary = assembleDex("primary", mapOf("Lsample/A;" to "originalA", "Lsample/B;" to "keepB"))
+        val secondary = assembleDex("secondary", mapOf("Lsample/C;" to "keepC", "Lsample/D;" to "keepD"))
+        val replacement = assembleDex("replacement", mapOf("Lsample/A;" to "patchedA"))
+        val sourceApk = File(dir, "multidex_source.apk")
+        java.util.zip.ZipOutputStream(sourceApk.outputStream()).use { zip ->
+            listOf("classes.dex" to primary, "classes2.dex" to secondary).forEach { (name, file) ->
+                zip.putNextEntry(java.util.zip.ZipEntry(name))
+                zip.write(file.readBytes())
+                zip.closeEntry()
+            }
+            val payload = "stored-alignment-probe".toByteArray()
+            val crc = java.util.zip.CRC32().apply { update(payload) }
+            val stored = java.util.zip.ZipEntry("assets/alignment-probe.bin").apply {
+                method = java.util.zip.ZipEntry.STORED
+                size = payload.size.toLong()
+                compressedSize = payload.size.toLong()
+                this.crc = crc.value
+            }
+            zip.putNextEntry(stored)
+            zip.write(payload)
+            zip.closeEntry()
+        }
+
+        val merged = com.example.engine.DexMergeEngine.mergeDexEntries(
+            sourceApk, mapOf("classes.dex" to replacement.readBytes()), 34
+        )
+        assertEquals(setOf("classes.dex"), merged.keys)
+        val outputApk = File(dir, "multidex_signed.apk")
+        val signing = ApkSigningEngine.repackAndSignApk(
+            sourceApk = sourceApk,
+            outputApk = outputApk,
+            entryReplacements = merged,
+            keystoreFile = resolveProjectFile("debug.keystore"),
+            storePassword = "android".toCharArray(),
+            keyAlias = "androiddebugkey",
+            keyPassword = "android".toCharArray()
+        )
+        assertTrue("Multidex APK repack/sign failed: " + signing.message, signing.success)
+        assertTrue(ApkSigningEngine.verifyApkSignature(outputApk).isVerified)
+        val alignment = ApkSigningEngine.verifyZipAlignment(outputApk, 4)
+        assertTrue(alignment.message, alignment.isAligned)
+        assertTrue("Stored payload must be checked", alignment.checkedStoredEntries >= 1)
+
+        ZipFile(outputApk).use { zip ->
+            val primaryOut = File(dir, "primary_out.dex")
+            zip.getInputStream(zip.getEntry("classes.dex")).use { input ->
+                primaryOut.outputStream().use { output -> input.copyTo(output) }
+            }
+            val primaryReport = com.example.engine.DexSmaliEngine.inspectDexFile(primaryOut, 20, 34)
+            assertTrue(primaryReport.error.orEmpty(), primaryReport.success)
+            assertEquals(setOf("Lsample/A;", "Lsample/B;"), primaryReport.classes.map { it.descriptor }.toSet())
+            val patchedClass = com.example.engine.DexSmaliEngine.disassembleClassToSmali(primaryOut, "Lsample/A;", 34)
+            assertTrue(patchedClass.success)
+            assertTrue(patchedClass.smaliCode.contains("patchedA"))
+            assertFalse(patchedClass.smaliCode.contains("originalA"))
+
+            val secondaryBytes = zip.getInputStream(zip.getEntry("classes2.dex")).use { it.readBytes() }
+            org.junit.Assert.assertArrayEquals("Untouched secondary DEX must remain byte-identical", secondary.readBytes(), secondaryBytes)
+            val secondaryOut = File(dir, "secondary_out.dex").apply { writeBytes(secondaryBytes) }
+            val secondaryReport = com.example.engine.DexSmaliEngine.inspectDexFile(secondaryOut, 20, 34)
+            assertTrue(secondaryReport.success)
+            assertEquals(setOf("Lsample/C;", "Lsample/D;"), secondaryReport.classes.map { it.descriptor }.toSet())
+        }
+    }
+
+'''
+    anchor = "    @Test\n    fun apksig_isAvailableAndReportsDistinctCertAndPublicKeyFingerprints()"
+    if e2e.count(anchor) != 1:
+        raise SystemExit("E2E test insertion anchor mismatch")
+    e2e = e2e.replace(anchor, test + anchor, 1)
+    e2e_file.write_text(e2e, encoding="utf-8")
+    print("MULTIDEX_SIGNED_APK_E2E_TEST_ADDED=true")
+else:
+    print("MULTIDEX_SIGNED_APK_E2E_TEST_ALREADY_PRESENT=true")
+
+print("P0_APK_DEX_ALIGNMENT_CLOSEOUT_APPLIED=true")

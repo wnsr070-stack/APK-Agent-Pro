@@ -29,6 +29,15 @@ jobs:
           test -f source/Apk_agent_pro/settings.gradle.kts
           echo "SOURCE_ARCHIVE_VALID=true"
 
+      - name: Upload extracted source snapshot for P0 review
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: apk-agent-pro-source-review
+          path: source/Apk_agent_pro/
+          if-no-files-found: error
+          retention-days: 2
+
       - name: Set up JDK 21
         uses: actions/setup-java@v4
         with:

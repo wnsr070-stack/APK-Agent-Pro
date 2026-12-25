@@ -63,21 +63,21 @@ replace_once(engine, "    internal fun parseDexHeader(fileName: String, header: 
         pkgInfo: android.content.pm.PackageInfo
     ): List<com.example.domain.model.ManifestComponentAnalysis> {
         val result = mutableListOf<com.example.domain.model.ManifestComponentAnalysis>()
-        fun add(type: String, component: android.content.pm.ComponentInfo?) {
+        fun add(type: String, component: android.content.pm.ComponentInfo?, permission: String?) {
             if (component == null) return
             result.add(com.example.domain.model.ManifestComponentAnalysis(
                 componentType = type,
                 className = component.name.orEmpty(),
                 exported = component.exported,
                 enabled = component.enabled,
-                permission = component.permission,
+                permission = permission,
                 processName = component.processName
             ))
         }
-        pkgInfo.activities.orEmpty().forEach { add("ACTIVITY", it) }
-        pkgInfo.services.orEmpty().forEach { add("SERVICE", it) }
-        pkgInfo.receivers.orEmpty().forEach { add("RECEIVER", it) }
-        pkgInfo.providers.orEmpty().forEach { add("PROVIDER", it) }
+        pkgInfo.activities.orEmpty().forEach { add("ACTIVITY", it, it.permission) }
+        pkgInfo.services.orEmpty().forEach { add("SERVICE", it, it.permission) }
+        pkgInfo.receivers.orEmpty().forEach { add("RECEIVER", it, it.permission) }
+        pkgInfo.providers.orEmpty().forEach { add("PROVIDER", it, it.readPermission ?: it.writePermission) }
         return result.sortedWith(compareBy<com.example.domain.model.ManifestComponentAnalysis> { it.componentType }
             .thenBy { it.className })
     }
@@ -153,7 +153,7 @@ replace_once(tests, "    @Before\n    fun setup() {", """    @Test
                 permission = "com.sample.READ_DATA"
             })
         }
-        val components = ApkAnalysisEngine.extractManifestComponentsForTest(info)
+        val components = apkEngine.extractManifestComponents(info)
         assertEquals(4, components.size)
         assertEquals(listOf("ACTIVITY", "PROVIDER", "RECEIVER", "SERVICE"), components.map { it.componentType })
         val activity = components.single { it.className == "com.sample.MainActivity" }

@@ -382,24 +382,46 @@ if "fun multidexMergeRepackSignRoundTrip_preservesClassesAndVerifiesAlignment()"
         val secondary = assembleDex("secondary", mapOf("Lsample/C;" to "keepC", "Lsample/D;" to "keepD"))
         val replacement = assembleDex("replacement", mapOf("Lsample/A;" to "patchedA"))
         val sourceApk = File(dir, "multidex_source.apk")
-        java.util.zip.ZipOutputStream(sourceApk.outputStream()).use { zip ->
-            listOf("classes.dex" to primary, "classes2.dex" to secondary).forEach { (name, file) ->
-                zip.putNextEntry(java.util.zip.ZipEntry(name))
-                zip.write(file.readBytes())
-                zip.closeEntry()
+        val realDebugApk = resolveProjectFile("app/build/outputs/apk/debug/app-debug.apk")
+        assertTrue("A real built debug APK is required as the fixture base: \${realDebugApk.absolutePath}", realDebugApk.isFile)
+        ZipFile(realDebugApk).use { input ->
+            java.util.zip.ZipOutputStream(sourceApk.outputStream()).use { output ->
+                val entries = input.entries()
+                while (entries.hasMoreElements()) {
+                    val entry = entries.nextElement()
+                    val name = entry.name
+                    val isDex = Regex("classes(\\d*)?\\.dex").matches(name)
+                    val upperName = name.uppercase()
+                    val isLegacySignature = name.startsWith("META-INF/") &&
+                        (upperName.endsWith(".SF") || upperName.endsWith(".RSA") ||
+                            upperName.endsWith(".DSA") || upperName.endsWith(".EC") ||
+                            upperName == "META-INF/MANIFEST.MF")
+                    if (isDex || isLegacySignature) continue
+
+                    val copied = java.util.zip.ZipEntry(name)
+                    if (entry.method == java.util.zip.ZipEntry.STORED && !entry.isDirectory) {
+                        copied.method = java.util.zip.ZipEntry.STORED
+                        copied.size = entry.size
+                        copied.compressedSize = entry.size
+                        copied.crc = entry.crc
+                    }
+                    output.putNextEntry(copied)
+                    if (!entry.isDirectory) {
+                        input.getInputStream(entry).use { stream -> stream.copyTo(output) }
+                    }
+                    output.closeEntry()
+                }
+                listOf("classes.dex" to primary, "classes2.dex" to secondary).forEach { (name, file) ->
+                    output.putNextEntry(java.util.zip.ZipEntry(name))
+                    output.write(file.readBytes())
+                    output.closeEntry()
+                }
             }
-            val payload = "stored-alignment-probe".toByteArray()
-            val crc = java.util.zip.CRC32().apply { update(payload) }
-            val stored = java.util.zip.ZipEntry("assets/alignment-probe.bin").apply {
-                method = java.util.zip.ZipEntry.STORED
-                size = payload.size.toLong()
-                compressedSize = payload.size.toLong()
-                this.crc = crc.value
-            }
-            zip.putNextEntry(stored)
-            zip.write(payload)
-            zip.closeEntry()
         }
+        assertTrue("Fixture must retain AndroidManifest.xml", ZipFile(sourceApk).use { it.getEntry("AndroidManifest.xml") != null })
+        assertTrue("Fixture must contain both synthetic DEX files", ZipFile(sourceApk).use {
+            it.getEntry("classes.dex") != null && it.getEntry("classes2.dex") != null
+        })
 
         val merged = com.example.engine.DexMergeEngine.mergeDexEntries(
             sourceApk, mapOf("classes.dex" to replacement.readBytes()), 34

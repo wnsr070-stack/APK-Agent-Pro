@@ -7,6 +7,7 @@ on:
     paths:
       - .github/workflows/p0-memory-guest-safety.yml
       - Apk_agent_pro.zip
+      - .github/scripts/apply_source_overrides.py
 
 permissions:
   contents: write
@@ -28,6 +29,12 @@ jobs:
           python3 -c 'import zipfile; zipfile.ZipFile("Apk_agent_pro.zip").extractall("source")'
           test -f source/Apk_agent_pro/settings.gradle.kts
           echo "SOURCE_ARCHIVE_VALID=true"
+
+      - name: Apply P0 safety and conversational source overrides
+        shell: bash
+        run: |
+          set -euo pipefail
+          python3 .github/scripts/apply_source_overrides.py source/Apk_agent_pro
 
       - name: Upload extracted source snapshot for P0 review
         if: always()

@@ -353,5 +353,117 @@ if legacy.exists():
                           'assertTrue(ToolRepository.validateSkillProposal("Lucky Patcher defensive study", "audit owned test APK integrity").allowed)')
     legacy.write_text(value, encoding="utf-8")
 
+
+# P1-chat: real multi-turn conversation with an Egyptian-Arabic speaking style.
+p = src / "agent/AiProviderClient.kt"
+value = p.read_text(encoding="utf-8")
+replace_once(p,
+'''        systemPrompt: String,
+        userPrompt: String
+    ): ProviderCallResult = withContext(Dispatchers.IO) {''',
+'''        systemPrompt: String,
+        userPrompt: String,
+        conversationHistory: List<Pair<String, String>> = emptyList()
+    ): ProviderCallResult = withContext(Dispatchers.IO) {''',
+"Conversation history API")
+value = p.read_text(encoding="utf-8")
+replace_once(p,
+'''config.modelName, config.freeModelMode, systemPrompt, userPrompt)''',
+'''config.modelName, config.freeModelMode, systemPrompt, userPrompt, conversationHistory)''',
+"Primary chat history forwarding")
+replace_once(p,
+'''config.modelName, config.freeModelMode, systemPrompt, userPrompt)''',
+'''config.modelName, config.freeModelMode, systemPrompt, userPrompt, conversationHistory)''',
+"Fallback chat history forwarding")
+replace_once(p,
+'''        systemPrompt: String,
+        userPrompt: String
+    ): ProviderCallResult {''',
+'''        systemPrompt: String,
+        userPrompt: String,
+        conversationHistory: List<Pair<String, String>>
+    ): ProviderCallResult {''',
+"Chat execution history parameter")
+replace_once(p,
+'''            put(
+                "messages",
+                JSONArray()
+                    .put(JSONObject().put("role", "system").put("content", systemPrompt))
+                    .put(JSONObject().put("role", "user").put("content", userPrompt))
+            )''',
+'''            val messages = JSONArray()
+                .put(JSONObject().put("role", "system").put("content", systemPrompt))
+            conversationHistory.takeLast(12).forEach { (role, content) ->
+                if ((role == "user" || role == "assistant") && content.isNotBlank()) {
+                    messages.put(JSONObject().put("role", role).put("content", content.take(3000)))
+                }
+            }
+            messages.put(JSONObject().put("role", "user").put("content", userPrompt))
+            put("messages", messages)''',
+"Multi-turn messages payload")
+
+p = src / "agent/AgentCoordinator.kt"
+value = p.read_text(encoding="utf-8")
+replace_once(p,
+'''                val result = aiClient.sendChatCompletion(
+                    config, keyStorage.getDecryptedApiKey(),
+                    "You are APK Agent Pro, a natural conversational Android assistant. Answer the actual question directly. Do not run tools or claim actions unless explicitly requested and executed. Restrict security work to owned or authorized targets.",
+                    userPrompt
+                )''',
+'''                val conversationHistory = _state.value.messages.dropLast(1).takeLast(12).mapNotNull { message ->
+                    when {
+                        message.role == null -> "user" to message.text
+                        message.role == AgentRole.COORDINATOR && message.statusBadge == "CHAT" -> "assistant" to message.text
+                        else -> null
+                    }
+                }
+                val chatSystemPrompt = if (isAr) {
+                    "أنت APK Agent Pro، مساعد ذكي بيتكلم مع المستخدم بالمصري الطبيعي السلس، مش بالفصحى. استخدم تعبيرات مصرية مفهومة ومحترمة زي: تمام، بص، خليني أوضح، أقدر أساعدك. رد على السؤال نفسه مباشرة وبنبرة ودودة من غير تكلف أو مبالغة، وافتكر سياق الرسائل السابقة. لو المستخدم بيتكلم بالمصري رد بالمصري. ما تدّعيش إنك نفذت حاجة أو شغّلت أداة إلا لو التنفيذ حصل فعلًا. لو الطلب محتاج تنفيذ، وضّح ده ووجّهه لمسار الوكلاء بدل ما تخترع نتيجة. في الأمن السيبراني اشتغل فقط على تطبيقات وأهداف يملكها المستخدم أو عنده تصريح باختبارها، وارفض تجاوز مشتريات أو تراخيص الغير."
+                } else {
+                    "You are APK Agent Pro, a natural, friendly conversational Android assistant. Answer directly, remember recent conversation context, and never claim actions or tool execution that did not happen. Route explicit operational requests to the agents. Restrict security testing to owned or authorized targets; do not facilitate third-party payment or license circumvention."
+                }
+                val result = aiClient.sendChatCompletion(
+                    config, keyStorage.getDecryptedApiKey(),
+                    chatSystemPrompt,
+                    userPrompt,
+                    conversationHistory
+                )''',
+"Egyptian Arabic conversational provider")
+p.write_text(value, encoding="utf-8")
+
+# Catch colloquial Egyptian imperatives commonly used to ask the assistant to act.
+p = src / "agent/AgentCoordinator.kt"
+value = p.read_text(encoding="utf-8")
+replace_once(p,
+'''|صدّر|صدري|وقّع|وقعي)"''',
+'''|صدّر|صدري|وقّع|وقعي|شوف|شوفي|بص|بصي|اعمل|اعملي|ابدأ|ابدئي|نفّذ|نفذي|هات|هاتلي|ورّيني|وريني|شيّك|شيكي|كمّل|كملي)"''',
+"Colloquial Egyptian action routing")
+p.write_text(value, encoding="utf-8")
+
+# Make consent explicit for the whole chat context, not just an inspection summary.
+p = src / "ui/screens/WorkspaceScreen.kt"
+value = p.read_text(encoding="utf-8")
+replace_once(p,
+'''if (isAr) "السماح بإرسال ملخص الفحص إلى مزود AI المهيّأ" else "Allow sending scan summary to AI Provider"''',
+'''if (isAr) "أوافق على إرسال رسالتي وسياق المحادثة الأخير إلى مزود الذكاء الاصطناعي" else "Allow sending my message and recent chat context to the configured AI provider"''',
+"Explicit chat privacy consent label")
+p.write_text(value, encoding="utf-8")
+
+# Add focused routing tests for colloquial Egyptian requests.
+p = test_dir / "CoordinatorRoutingAndP0Test.kt"
+value = p.read_text(encoding="utf-8")
+replace_once(p,
+'''        assertTrue(AgentRequestRouter.isOperationalRequest("run unit tests"))
+        assertTrue(AgentRequestRouter.localConversationReply("hello", true).contains("أهلاً"))''',
+'''        assertTrue(AgentRequestRouter.isOperationalRequest("run unit tests"))
+        assertTrue(AgentRequestRouter.isOperationalRequest("شوفي سجل التشغيل"))
+        assertTrue(AgentRequestRouter.isOperationalRequest("اعملي فحص للتطبيق"))
+        assertTrue(AgentRequestRouter.isOperationalRequest("كملي إصلاح المشكلة"))
+        assertTrue(AgentRequestRouter.localConversationReply("hello", true).contains("أهلاً"))''',
+"Colloquial routing tests")
+p.write_text(value, encoding="utf-8")
+
+print("CHAT_UPGRADE_APPLIED=EGYPTIAN_ARABIC_MULTI_TURN_CONSENT_AND_ROUTING")
+
 print("SOURCE_OVERRIDES_APPLIED=true")
 print("FIXES=ADB_GUEST_ISOLATION,DEX_REPLACEMENT_GUARD,CAPABILITY_POLICY,NATURAL_CHAT,INTERNAL_AGENT_LOGS")

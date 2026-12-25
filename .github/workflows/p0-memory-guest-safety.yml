@@ -10,6 +10,7 @@ on:
       - .github/scripts/apply_source_overrides.py
       - .github/scripts/apply_dex_merge.py
       - .github/scripts/apply_memory_lab.py
+      - .github/scripts/apply_apk_repair.py
 
 permissions:
   contents: write
@@ -39,6 +40,7 @@ jobs:
           python3 .github/scripts/apply_source_overrides.py source/Apk_agent_pro
           python3 .github/scripts/apply_dex_merge.py source/Apk_agent_pro
           python3 .github/scripts/apply_memory_lab.py source/Apk_agent_pro
+          python3 .github/scripts/apply_apk_repair.py source/Apk_agent_pro
 
       - name: Upload extracted source snapshot for P0 review
         if: always()

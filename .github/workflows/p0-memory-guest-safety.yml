@@ -35,6 +35,25 @@ jobs:
           distribution: temurin
           java-version: '21'
 
+      - name: Create ephemeral Android debug keystore
+        shell: bash
+        working-directory: source/Apk_agent_pro
+        run: |
+          set -euo pipefail
+          if [[ ! -f debug.keystore ]]; then
+            keytool -genkeypair -v \
+              -keystore debug.keystore \
+              -storepass android \
+              -alias androiddebugkey \
+              -keypass android \
+              -dname "CN=Android Debug,O=Android,C=US" \
+              -keyalg RSA \
+              -keysize 2048 \
+              -validity 10000
+          fi
+          keytool -list -keystore debug.keystore -storepass android -alias androiddebugkey
+          echo "DEBUG_KEYSTORE_READY=true"
+
       - name: Build and run unit tests
         shell: bash
         working-directory: source/Apk_agent_pro

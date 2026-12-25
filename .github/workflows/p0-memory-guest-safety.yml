@@ -12,6 +12,7 @@ on:
       - .github/scripts/apply_dex_merge.py
       - .github/scripts/apply_memory_lab.py
       - .github/scripts/apply_apk_repair.py
+      - .github/scripts/archive_safety.py
 
 permissions:
   contents: write
@@ -28,9 +29,8 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          python3 -c 'import zipfile; z=zipfile.ZipFile("Apk_agent_pro.zip"); bad=z.testzip(); print("ZIP_ENTRIES="+str(len(z.infolist()))); assert bad is None, bad'
-          mkdir -p source
-          python3 -c 'import zipfile; zipfile.ZipFile("Apk_agent_pro.zip").extractall("source")'
+          python3 .github/scripts/archive_safety.py --self-test
+          python3 .github/scripts/archive_safety.py --archive Apk_agent_pro.zip --destination source
           test -f source/Apk_agent_pro/settings.gradle.kts
           echo "SOURCE_ARCHIVE_VALID=true"
 
@@ -77,6 +77,17 @@ jobs:
           keytool -list -keystore debug.keystore -storepass android -alias androiddebugkey
           echo "DEBUG_KEYSTORE_READY=true"
 
+      - name: Set up Android SDK and verify APK alignment tools
+        uses: android-actions/setup-android@v3
+
+      - name: Install Android Build Tools
+        shell: bash
+        run: |
+          set -euo pipefail
+          sdkmanager "build-tools;35.0.0"
+          test -x "$ANDROID_HOME/build-tools/35.0.0/zipalign"
+          test -x "$ANDROID_HOME/build-tools/35.0.0/apksigner"
+
       - name: Build and run unit tests
         shell: bash
         working-directory: source/Apk_agent_pro
@@ -86,6 +97,13 @@ jobs:
           set -euo pipefail
           chmod +x gradlew
           ./gradlew --no-daemon assembleDebug testDebugUnitTest
+          APK="app/build/outputs/apk/debug/app-debug.apk"
+          ZIPALIGN="$ANDROID_HOME/build-tools/35.0.0/zipalign"
+          APKSIGNER="$ANDROID_HOME/build-tools/35.0.0/apksigner"
+          "$ZIPALIGN" -c -v 4 "$APK"
+          "$APKSIGNER" verify --verbose "$APK"
+          echo "APK_ZIPALIGN_VERIFIED=true"
+          echo "APK_SIGNATURE_VERIFIED=true"
 
       - name: Upload build outputs and reports
         if: always()

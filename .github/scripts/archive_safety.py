@@ -135,7 +135,7 @@ class ArchiveSafetyTests(unittest.TestCase):
                 validate_archive(zf)
 
     def test_duplicate_normalized_names_are_rejected(self):
-        archive = self.make_zip([("a/./b.txt", b"one"), ("a/b.txt", b"two")])
+        archive = self.make_zip([("a\\b.txt", b"one"), ("a/b.txt", b"two")])
         with zipfile.ZipFile(archive) as zf, self.assertRaises(ArchiveSafetyError):
             validate_archive(zf)
 

@@ -77,14 +77,14 @@ jobs:
           keytool -list -keystore debug.keystore -storepass android -alias androiddebugkey
           echo "DEBUG_KEYSTORE_READY=true"
 
-      - name: Set up Android SDK and verify APK alignment tools
-        uses: android-actions/setup-android@v3
-
       - name: Install Android Build Tools
         shell: bash
         run: |
           set -euo pipefail
-          sdkmanager "build-tools;35.0.0"
+          export ANDROID_HOME="${ANDROID_HOME:-/usr/local/lib/android/sdk}"
+          export ANDROID_SDK_ROOT="$ANDROID_HOME"
+          yes | "$ANDROID_HOME/cmdline-tools/16.0/bin/sdkmanager" --licenses >/dev/null
+          "$ANDROID_HOME/cmdline-tools/16.0/bin/sdkmanager" --install "build-tools;35.0.0"
           test -x "$ANDROID_HOME/build-tools/35.0.0/zipalign"
           test -x "$ANDROID_HOME/build-tools/35.0.0/apksigner"
 

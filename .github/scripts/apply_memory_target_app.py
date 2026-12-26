@@ -155,8 +155,23 @@ if permission not in m:
     m = m.replace('<manifest xmlns:android="http://schemas.android.com/apk/res/android">',
                   '<manifest xmlns:android="http://schemas.android.com/apk/res/android">\n    ' + permission, 1)
 if '<queries>' not in m:
-    m = m.replace(permission, permission + '\\n    <queries><package android:name="com.aistudio.apkagentpro.memorytarget" /></queries>', 1)
+    m = m.replace(permission, permission + '\n    <queries><package android:name="com.aistudio.apkagentpro.memorytarget" /></queries>', 1)
+
+# Fail during source preparation if the merged client manifest is malformed or
+# the package-visibility declaration was accidentally emitted as literal text.
+import xml.etree.ElementTree as ET
+root_element = ET.fromstring(m)
+if not any(node.attrib.get("{http://schemas.android.com/apk/res/android}name") ==
+           "com.aistudio.apkagentpro.memorytarget.permission.ACCESS_TEST_ENDPOINT"
+           for node in root_element.findall("uses-permission")):
+    raise SystemExit("MEMORY_TARGET_CLIENT_PERMISSION_MISSING")
+queries = root_element.find("queries")
+if queries is None or not any(node.attrib.get("{http://schemas.android.com/apk/res/android}name") ==
+                               "com.aistudio.apkagentpro.memorytarget"
+                               for node in queries.findall("package")):
+    raise SystemExit("MEMORY_TARGET_PACKAGE_VISIBILITY_MISSING")
 manifest.write_text(m, encoding="utf-8")
+print("MEMORY_TARGET_CLIENT_MANIFEST_VALID=true")
 
 # Client IPC adapter uses an explicit component and request/reply Messenger channel.
 client = root / "app/src/main/java/com/example/engine/AndroidMemoryTargetIpcClient.kt"

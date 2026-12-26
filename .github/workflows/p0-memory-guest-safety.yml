@@ -112,7 +112,34 @@ jobs:
         run: |
           set -euo pipefail
           chmod +x gradlew
-          ./gradlew --no-daemon :app:assembleDebug :memorytesttarget:assembleDebug :app:testDebugUnitTest
+          # Force both Android applications to use the exact same CI signing
+          # identity; signature-level Binder permissions require matching certs.
+          cat > ci-shared-debug-signing.init.gradle <<'EOF'
+          gradle.beforeProject { project ->
+            project.plugins.withId('com.android.application') {
+              def androidExtension = project.extensions.findByName('android')
+              if (androidExtension == null) {
+                throw new GradleException("Android application extension missing for " + project.path)
+              }
+              def shared = androidExtension.signingConfigs.findByName('ciSharedDebug')
+              if (shared == null) {
+                shared = androidExtension.signingConfigs.create('ciSharedDebug')
+              }
+              shared.storeFile = new File(project.rootProject.projectDir, 'debug.keystore')
+              shared.storePassword = 'android'
+              shared.keyAlias = 'androiddebugkey'
+              shared.keyPassword = 'android'
+              shared.storeType = 'JKS'
+              def debugType = androidExtension.buildTypes.findByName('debug')
+              if (debugType == null) {
+                throw new GradleException("Debug build type missing for " + project.path)
+              }
+              debugType.signingConfig = shared
+              println("CI_SHARED_DEBUG_SIGNING_CONFIGURED=" + project.path)
+            }
+          }
+          EOF
+          ./gradlew --no-daemon --init-script ci-shared-debug-signing.init.gradle :app:assembleDebug :memorytesttarget:assembleDebug :app:testDebugUnitTest
           APK="app/build/outputs/apk/debug/app-debug.apk"
           TARGET_APK="memorytesttarget/build/outputs/apk/debug/memorytesttarget-debug.apk"
           test -s "$APK"
@@ -120,9 +147,20 @@ jobs:
           ZIPALIGN="$ANDROID_HOME/build-tools/35.0.0/zipalign"
           APKSIGNER="$ANDROID_HOME/build-tools/35.0.0/apksigner"
           "$ZIPALIGN" -c -v 4 "$APK"
-          "$APKSIGNER" verify --verbose "$APK"
+          "$APKSIGNER" verify --verbose --print-certs "$APK" | tee app-signature.txt
           "$ZIPALIGN" -c -v 4 "$TARGET_APK"
-          "$APKSIGNER" verify --verbose "$TARGET_APK"
+          "$APKSIGNER" verify --verbose --print-certs "$TARGET_APK" | tee target-signature.txt
+          APP_CERT="$(sed -n 's/.*certificate SHA-256 digest: //p' app-signature.txt | head -n 1)"
+          TARGET_CERT="$(sed -n 's/.*certificate SHA-256 digest: //p' target-signature.txt | head -n 1)"
+          test -n "$APP_CERT"
+          test -n "$TARGET_CERT"
+          if [[ "$APP_CERT" != "$TARGET_CERT" ]]; then
+            echo "MEMORY_TARGET_SIGNING_CERT_MISMATCH=true"
+            echo "APP_CERT_SHA256=$APP_CERT"
+            echo "TARGET_CERT_SHA256=$TARGET_CERT"
+            exit 1
+          fi
+          echo "MEMORY_TARGET_SHARED_SIGNING_CERT_VERIFIED=true"
           echo "APK_ZIPALIGN_VERIFIED=true"
           echo "APK_SIGNATURE_VERIFIED=true"
           echo "MEMORY_TARGET_APK_BUILT=true"
@@ -140,7 +178,7 @@ jobs:
           script: |
             set -euo pipefail
             adb install memorytesttarget/build/outputs/apk/debug/memorytesttarget-debug.apk
-            ./gradlew --no-daemon connectedDebugAndroidTest
+            ./gradlew --no-daemon --init-script ci-shared-debug-signing.init.gradle connectedDebugAndroidTest
             echo "MEMORY_TARGET_CROSS_APP_BINDER_TESTS_PASSED=true"
 
       - name: Upload build outputs and reports

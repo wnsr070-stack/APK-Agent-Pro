@@ -200,7 +200,8 @@ class AndroidMemoryTargetIpcClient(private val context: Context) {
         const val MSG_RESPONSE = 100
     }
 
-    private val lock = Any()
+    // java.lang.Object exposes JVM monitor wait/notifyAll used by this Binder connection gate.
+    private val lock = java.lang.Object()
     private var remote: Messenger? = null
     private var bound = false
     private val callbackThread = HandlerThread("memory-target-ipc").apply { start() }

@@ -126,12 +126,15 @@ jobs:
 
       - name: Run cross-app Binder integration test on Android emulator
         uses: reactivecircus/android-emulator-runner@v2
+        env:
+          # GitHub Linux hosted runners may lack KVM; explicitly allow the emulator's TCG CPU backend.
+          ANDROID_I_WANT_MY_TCG: "yes"
         with:
           api-level: 35
           target: google_apis
           arch: x86_64
           profile: pixel_2
-          emulator-options: -no-window -no-audio -no-boot-anim
+          emulator-options: -no-window -no-audio -no-boot-anim -no-snapshot
           disable-animations: true
           working-directory: source/Apk_agent_pro
           script: |

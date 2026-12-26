@@ -26,6 +26,9 @@ jobs:
   validate-source:
     name: Validate workflow and source build
     runs-on: ubuntu-latest
+    env:
+      # Ensure the emulator subprocess inherits TCG fallback on hosted Linux runners.
+      ANDROID_I_WANT_MY_TCG: "yes"
     steps:
       - name: Checkout source
         uses: actions/checkout@v4
@@ -126,9 +129,6 @@ jobs:
 
       - name: Run cross-app Binder integration test on Android emulator
         uses: reactivecircus/android-emulator-runner@v2
-        env:
-          # GitHub Linux hosted runners may lack KVM; explicitly allow the emulator's TCG CPU backend.
-          ANDROID_I_WANT_MY_TCG: "yes"
         with:
           api-level: 35
           target: google_apis

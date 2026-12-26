@@ -155,18 +155,18 @@ package_query = '<package android:name="com.aistudio.apkagentpro.memorytarget" /
 
 if permission not in m:
     m = m.replace('<manifest xmlns:android="http://schemas.android.com/apk/res/android">',
-                  '<manifest xmlns:android="http://schemas.android.com/apk/res/android">\\n    ' + permission, 1)
+                  '<manifest xmlns:android="http://schemas.android.com/apk/res/android">\n    ' + permission, 1)
 
 # The base app may already declare <queries> for other integrations. Extend
 # that block instead of assuming it is absent.
 import re
-if not re.search(r'<package\\b(?=[^>]*android:name=["\\\']com\\.aistudio\\.apkagentpro\\.memorytarget["\\\'])[^>]*/?>', m):
-    if re.search(r'</queries\\s*>', m):
-        m = re.sub(r'</queries\\s*>',
-                   '        ' + package_query + '\\n    </queries>', m, count=1)
+if not re.search(r'<package\b(?=[^>]*android:name="com\.aistudio\.apkagentpro\.memorytarget")[^>]*/?>', m):
+    if re.search(r'</queries\s*>', m):
+        m = re.sub(r'</queries\s*>',
+                   '        ' + package_query + '\n    </queries>', m, count=1)
     else:
-        m = m.replace(permission, permission + '\\n    <queries>\\n        ' +
-                      package_query + '\\n    </queries>', 1)
+        m = m.replace(permission, permission + '\n    <queries>\n        ' +
+                      package_query + '\n    </queries>', 1)
 
 # Validate the exact merged client manifest before attempting any Gradle build.
 import xml.etree.ElementTree as ET

@@ -52,12 +52,13 @@ replace_once(engine, "        var hasObfuscatedHint = false",
 replace_once(engine, "                    val e = enum.nextElement()\n                    if (e.isDirectory) continue",
 """                    val e = enum.nextElement()
                     archiveSafetyEntryCount++
-                    val normalizedName = e.name.replace('\\', '/')
+                    val normalizedName = e.name.replace(92.toChar(), '/')
                     if (!seenArchiveNames.add(normalizedName)) duplicateArchiveNames.add(normalizedName)
                     val pathParts = normalizedName.split('/')
-                    if (normalizedName.startsWith('/') || normalizedName.startsWith('\\') ||
-                        Regex("^[A-Za-z]:").containsMatchIn(normalizedName) ||
-                        pathParts.any { it == ".." } || normalizedName.indexOf(0.toChar()) >= 0) {
+                    val hasWindowsDrivePrefix = normalizedName.length >= 2 &&
+                        normalizedName[0].isLetter() && normalizedName[1] == ':'
+                    if (normalizedName.startsWith("/") || hasWindowsDrivePrefix ||
+                        pathParts.any { part -> part == ".." } || normalizedName.indexOf(0.toChar()) >= 0) {
                         unsafeArchivePaths.add(e.name)
                     }
                     val declaredSize = e.size.coerceAtLeast(0L)

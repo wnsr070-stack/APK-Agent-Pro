@@ -48,19 +48,30 @@ The application must not assume one modification technique fits every target. In
 - Produce before/after reports identifying the changed component and observable compatibility outcome.
 - Do not conceal modifications from a service or defeat anti-cheat, licensing, payment, or server-side authorization controls.
 
-### 5. Virtual Lab — VMOS / X8 Sandbox / Virtual Android research
+### 5. Internet Resource, Skill & Patch Acquisition Lab
+- Give the agents controlled outbound internet access for research and retrieval of files, skill/tool packages, reference assets, compatibility data, and patches needed for owned or explicitly authorized apps.
+- Provide a resource-discovery pipeline: search trusted repositories/catalogues, compare versions and compatibility, inspect provenance and licensing, and retain the exact source URL and retrieval timestamp.
+- Provide resumable, size-bounded downloads over HTTPS with redirect and host validation, caching, version pinning, SHA-256 verification, and signature verification where publishers provide signatures.
+- Quarantine downloads before use. Apply archive/path-traversal and decompression-bomb limits, malware/content scanning where available, file-type validation, and dependency checks; never execute an untrusted package or script merely because it downloaded successfully.
+- Stage approved resources in a managed local library with metadata, hashes, versions, dependency manifests, and rollback/removal support. Let the relevant agent request and use only the capabilities and files it needs.
+- Support patch discovery and preparation for user-owned or explicitly authorized targets; inspect patch applicability against the exact app/version and produce a reversible change set. Do not fetch or apply patches intended to bypass third-party purchases, licensing, DRM, anti-cheat, or server authorization.
+- Add a global autonomy preference shared by all agents: **Automatic execution** (continue through permitted search, download, verification, staging, and low-risk use without asking at every step) or **Ask at each stage** (present the proposed action, source, file, and expected effect, then wait for the user's approval).
+- In either mode, enforce non-bypassable safety gates for suspicious files, untrusted executable code, sensitive permissions/data, destructive or irreversible changes, and out-of-scope targets; require explicit approval where appropriate and keep a complete audit trail.
+- Handle offline/no-network states honestly, show download progress and failure reasons, and never report a resource as available until integrity and compatibility checks pass.
+
+### 6. Virtual Lab — VMOS / X8 Sandbox / Virtual Android research
 - Study the public architecture and capabilities of VMOS, X8 Sandbox, and Virtual Android.
 - Implement honest guest lifecycle/status, app isolation, snapshots, storage/network controls, and Android 13 compatibility where technically available.
 - Clearly label unavailable virtualization, root, KVM, or guest capabilities; never simulate success.
 - Integrate authorized app tests with the Online Compatibility & Integrity Lab and Multi-Method Modification Lab.
 
-### 6. Agent Coordinator and session isolation
+### 7. Agent Coordinator and session isolation
 - Route normal conversation directly; invoke agents only for explicit operational requests.
 - Keep internal agent logs out of user-facing chat; coordinator owns final status and reports.
 - Isolate workspaces, approvals, target scope, and execution logs per session.
 - Preserve recent context and Egyptian colloquial Arabic responses with explicit provider-consent boundaries.
 
-### 7. Full validation and release
+### 8. Full validation and release
 - Unit, Robolectric, integration, DEX/APK round-trip, signing, archive-safety, runtime-toggle, and regression suites.
 - Emulator-backed tests where a verified emulator is actually available; add real-device testing only when an authorized device test is explicitly run.
 - Release gate: build success, tests green, APK signature verification, artifact integrity, and clear known-limitations report.

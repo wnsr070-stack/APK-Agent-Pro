@@ -91,7 +91,7 @@ public final class MemoryTestService extends Service {
                             response.putString("package", getPackageName());
                             response.putString("targetId", "apk-agent-pro-memory-target-v1");
                             response.putInt("protocol", 1);
-                            response.putBoolean("debuggable", BuildConfig.DEBUG);
+                            response.putBoolean("debuggable", (getApplicationInfo().flags & android.content.pm.ApplicationInfo.FLAG_DEBUGGABLE) != 0);
                             response.putBoolean("read", true);
                             response.putBoolean("write", true);
                             response.putBoolean("success", true);
@@ -153,7 +153,9 @@ permission = '<uses-permission android:name="com.aistudio.apkagentpro.memorytarg
 if permission not in m:
     m = m.replace('<manifest xmlns:android="http://schemas.android.com/apk/res/android">',
                   '<manifest xmlns:android="http://schemas.android.com/apk/res/android">\n    ' + permission, 1)
-    manifest.write_text(m, encoding="utf-8")
+if '<queries>' not in m:
+    m = m.replace(permission, permission + '\\n    <queries><package android:name="com.aistudio.apkagentpro.memorytarget" /></queries>', 1)
+manifest.write_text(m, encoding="utf-8")
 
 # Client IPC adapter uses an explicit component and request/reply Messenger channel.
 client = root / "app/src/main/java/com/example/engine/AndroidMemoryTargetIpcClient.kt"

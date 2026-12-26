@@ -149,10 +149,11 @@ new_parser = """    internal fun parseDexHeader(
 replace_once(engine, old_parser, new_parser, "integrityStatus = status", "dex-structural-parser")
 
 replace_once(screen,
-"""                                        text = "${d.fileName} • DEX v${d.magicVersion} (${if (d.isValid) "VALID" else "INVALID"})\\nStrings: ${d.stringIdsSize} | Classes: ${d.classDefsSize} | Methods: ${d.methodIdsSize}", """,
-"""                                        text = "${d.fileName} • DEX v${d.magicVersion} (${if (d.isValid) "VALID" else d.integrityStatus})\\nStrings: ${d.stringIdsSize} | Classes: ${d.classDefsSize} | Methods: ${d.methodIdsSize}\\nSize match: ${d.declaredSizeMatchesEntry} | Tables: ${d.tableOffsetsValid} | Data: ${d.dataSectionValid}""",
+"""                                        text = "${d.fileName} • DEX v${d.magicVersion} (${if (d.isValid) "VALID" else "INVALID"})\\nStrings: ${d.stringIdsSize} | Classes: ${d.classDefsSize} | Methods: ${d.methodIdsSize}",
+""",
+"""                                        text = "${d.fileName} • DEX v${d.magicVersion} (${if (d.isValid) "VALID" else d.integrityStatus})\\nStrings: ${d.stringIdsSize} | Classes: ${d.classDefsSize} | Methods: ${d.methodIdsSize}\\nSize match: ${d.declaredSizeMatchesEntry} | Tables: ${d.tableOffsetsValid} | Data: ${d.dataSectionValid}",
+""",
 "d.integrityStatus", "dex-integrity-ui")
-
 replace_once(tests,
 """        dbb.putInt(56, 120)
         dbb.putInt(96, 15)""",

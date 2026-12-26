@@ -7,8 +7,9 @@ text = settings.read_text(encoding="utf-8")
 # Do not depend on the exact formatting or argument list of the app include.
 # Add the module as an explicit standalone include so Gradle always creates
 # :memorytesttarget and its variant tasks.
-import re
-include_pattern = re.compile(r'^\\s*include\\s*\\(.*["\\\']memorytesttarget["\\\'].*\\)\\s*
+if not any('include(' in line and '":memorytesttarget"' in line for line in text.splitlines()):
+    settings.write_text(text.rstrip() + '\n\ninclude(":memorytesttarget")\n', encoding="utf-8")
+
 # A dedicated, separately packaged Android application. It exposes only named,
 # synthetic test variables over a signature-protected Messenger service.
 module = root / "memorytesttarget"

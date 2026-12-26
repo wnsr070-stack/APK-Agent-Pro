@@ -472,5 +472,22 @@ replace_once(p,
 
 print("CHAT_UPGRADE_APPLIED=EGYPTIAN_ARABIC_MULTI_TURN_CONSENT_AND_ROUTING")
 
+# The CI runner provisions Temurin JDK 21 explicitly. The Foojay resolver plugin
+# is unnecessary for this project and introduces an avoidable external plugin
+# marker dependency during settings evaluation. Remove only that exact declaration.
+settings_file = project / "settings.gradle.kts"
+settings_text = settings_file.read_text(encoding="utf-8")
+foojay_declaration = 'plugins { id("org.gradle.toolchains.foojay-resolver-convention") version "1.0.0" }\\n'
+if foojay_declaration in settings_text:
+    if settings_text.count(foojay_declaration) != 1:
+        raise SystemExit("Foojay resolver declaration is ambiguous; refusing settings.gradle.kts edit")
+    settings_text = settings_text.replace(foojay_declaration, "", 1)
+    settings_file.write_text(settings_text, encoding="utf-8")
+    print("GRADLE_FOOJAY_RESOLVER_REMOVED=true; JDK_21_FROM_SETUP_JAVA=true")
+elif "foojay-resolver-convention" not in settings_text:
+    print("GRADLE_FOOJAY_RESOLVER_ALREADY_ABSENT=true")
+else:
+    raise SystemExit("Unexpected Foojay resolver syntax; refusing settings.gradle.kts edit")
+
 print("SOURCE_OVERRIDES_APPLIED=true")
 print("FIXES=ADB_GUEST_ISOLATION,DEX_REPLACEMENT_GUARD,CAPABILITY_POLICY,NATURAL_CHAT,INTERNAL_AGENT_LOGS")

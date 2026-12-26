@@ -477,7 +477,7 @@ print("CHAT_UPGRADE_APPLIED=EGYPTIAN_ARABIC_MULTI_TURN_CONSENT_AND_ROUTING")
 # marker dependency during settings evaluation. Remove only that exact declaration.
 settings_file = project / "settings.gradle.kts"
 settings_text = settings_file.read_text(encoding="utf-8")
-foojay_declaration = 'plugins { id("org.gradle.toolchains.foojay-resolver-convention") version "1.0.0" }\\n'
+foojay_declaration = 'plugins { id("org.gradle.toolchains.foojay-resolver-convention") version "1.0.0" }\n'
 if foojay_declaration in settings_text:
     if settings_text.count(foojay_declaration) != 1:
         raise SystemExit("Foojay resolver declaration is ambiguous; refusing settings.gradle.kts edit")

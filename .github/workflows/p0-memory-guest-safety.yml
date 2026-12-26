@@ -12,6 +12,7 @@ on:
       - .github/scripts/apply_dex_merge.py
       - .github/scripts/apply_memory_lab.py
       - .github/scripts/apply_memory_target_adapter.py
+      - .github/scripts/apply_memory_target_app.py
       - .github/scripts/apply_apk_repair.py
       - .github/scripts/apply_apk_inspection.py
       - .github/scripts/apply_apk_archive_audit.py
@@ -46,6 +47,7 @@ jobs:
           python3 .github/scripts/apply_dex_merge.py source/Apk_agent_pro
           python3 .github/scripts/apply_memory_lab.py source/Apk_agent_pro
           python3 .github/scripts/apply_memory_target_adapter.py source/Apk_agent_pro
+          python3 .github/scripts/apply_memory_target_app.py source/Apk_agent_pro
           python3 .github/scripts/apply_apk_repair.py source/Apk_agent_pro
           python3 .github/scripts/apply_apk_inspection.py source/Apk_agent_pro
           python3 .github/scripts/apply_apk_archive_audit.py source/Apk_agent_pro
@@ -107,14 +109,36 @@ jobs:
         run: |
           set -euo pipefail
           chmod +x gradlew
-          ./gradlew --no-daemon assembleDebug testDebugUnitTest
+          ./gradlew --no-daemon assembleDebug assembleMemorytesttargetDebug testDebugUnitTest
           APK="app/build/outputs/apk/debug/app-debug.apk"
+          TARGET_APK="memorytesttarget/build/outputs/apk/debug/memorytesttarget-debug.apk"
+          test -s "$APK"
+          test -s "$TARGET_APK"
           ZIPALIGN="$ANDROID_HOME/build-tools/35.0.0/zipalign"
           APKSIGNER="$ANDROID_HOME/build-tools/35.0.0/apksigner"
           "$ZIPALIGN" -c -v 4 "$APK"
           "$APKSIGNER" verify --verbose "$APK"
+          "$ZIPALIGN" -c -v 4 "$TARGET_APK"
+          "$APKSIGNER" verify --verbose "$TARGET_APK"
           echo "APK_ZIPALIGN_VERIFIED=true"
           echo "APK_SIGNATURE_VERIFIED=true"
+          echo "MEMORY_TARGET_APK_BUILT=true"
+
+      - name: Run cross-app Binder integration test on Android emulator
+        uses: reactivecircus/android-emulator-runner@v2
+        with:
+          api-level: 35
+          target: google_apis
+          arch: x86_64
+          profile: pixel_2
+          emulator-options: -no-window -no-audio -no-boot-anim
+          disable-animations: true
+          working-directory: source/Apk_agent_pro
+          script: |
+            set -euo pipefail
+            adb install memorytesttarget/build/outputs/apk/debug/memorytesttarget-debug.apk
+            ./gradlew --no-daemon connectedDebugAndroidTest
+            echo "MEMORY_TARGET_CROSS_APP_BINDER_TESTS_PASSED=true"
 
       - name: Upload build outputs and reports
         if: always()
@@ -123,6 +147,7 @@ jobs:
           name: apk-agent-pro-p0-audit
           path: |
             source/Apk_agent_pro/app/build/outputs/apk/debug/*.apk
+            source/Apk_agent_pro/memorytesttarget/build/outputs/apk/debug/*.apk
             source/Apk_agent_pro/app/build/reports/tests/testDebugUnitTest/
           if-no-files-found: warn
           retention-days: 7

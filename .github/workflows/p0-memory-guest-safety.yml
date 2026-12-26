@@ -84,6 +84,7 @@ jobs:
               -keypass android \
               -dname "CN=Android Debug,O=Android,C=US" \
               -keyalg RSA \
+              -storetype JKS \
               -keysize 2048 \
               -validity 10000
           fi

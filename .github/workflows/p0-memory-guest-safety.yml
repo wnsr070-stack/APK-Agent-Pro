@@ -179,6 +179,20 @@ jobs:
           script: |
             set -euo pipefail
             adb install memorytesttarget/build/outputs/apk/debug/memorytesttarget-debug.apk
+            TARGET_PACKAGE="com.aistudio.apkagentpro.memorytarget"
+            TARGET_COMPONENT="${TARGET_PACKAGE}/${TARGET_PACKAGE}.MemoryTestService"
+            echo "MEMORY_TARGET_INSTALLED_PATH:"
+            adb shell pm path "$TARGET_PACKAGE"
+            echo "MEMORY_TARGET_SERVICE_RESOLUTION:"
+            RESOLVED_SERVICE="$(adb shell cmd package resolve-service --brief -n "$TARGET_COMPONENT" 2>&1 || true)"
+            echo "$RESOLVED_SERVICE"
+            echo "MEMORY_TARGET_PERMISSION_CHECK:"
+            adb shell pm check-permission "${TARGET_PACKAGE}.permission.ACCESS_TEST_ENDPOINT" com.aistudio.apkagentpro.krmtxz 2>&1 || true
+            adb shell dumpsys package "$TARGET_PACKAGE" | grep -E -i "MemoryTestService|ACCESS_TEST_ENDPOINT|enabled=|pkgFlags" || true
+            if [[ -z "$RESOLVED_SERVICE" || "$RESOLVED_SERVICE" == *"No service found"* ]]; then
+              echo "MEMORY_TARGET_SERVICE_RESOLUTION_FAILED=true"
+              exit 1
+            fi
             ./gradlew --no-daemon --init-script ci-shared-debug-signing.init.gradle connectedDebugAndroidTest
             echo "MEMORY_TARGET_CROSS_APP_BINDER_TESTS_PASSED=true"
 

@@ -246,7 +246,21 @@ class AndroidMemoryTargetIpcClient(private val context: Context) {
         val intent = Intent(ACTION).setComponent(ComponentName(TARGET_PACKAGE,
             "com.aistudio.apkagentpro.memorytarget.MemoryTestService"))
         val accepted = context.bindService(intent, serviceConnection, Context.BIND_AUTO_CREATE)
-        if (!accepted) return null
+        if (!accepted) {
+            val pm = context.packageManager
+            val resolved = runCatching {
+                pm.resolveService(intent, android.content.pm.PackageManager.MATCH_DEFAULT_ONLY)
+                    ?.serviceInfo?.let { "${it.packageName}/${it.name}; exported=${it.exported}; enabled=${it.enabled}; permission=${it.permission}" }
+            }.getOrNull() ?: "unresolved"
+            val installed = runCatching {
+                pm.getPackageInfo(TARGET_PACKAGE, 0).packageName
+            }.getOrNull() ?: "not-installed"
+            val permission = context.checkSelfPermission(PERMISSION) ==
+                android.content.pm.PackageManager.PERMISSION_GRANTED
+            throw IllegalStateException(
+                "BIND_SERVICE_RETURNED_FALSE; target=$installed; resolved=$resolved; signaturePermissionGranted=$permission"
+            )
+        }
         synchronized(lock) {
             bound = true
             val deadline = System.currentTimeMillis() + timeoutMs
@@ -324,6 +338,25 @@ class MemoryTargetIpcInstrumentedTest {
     @Test fun readsWritesAndAuditsNamedValuesAcrossSeparateAppProcess() {
         val context = InstrumentationRegistry.getInstrumentation().targetContext
         val client = AndroidMemoryTargetIpcClient(context)
+        val pm = context.packageManager
+        val component = android.content.ComponentName(
+            AndroidMemoryTargetIpcClient.TARGET_PACKAGE,
+            "com.aistudio.apkagentpro.memorytarget.MemoryTestService"
+        )
+        val targetInfo = pm.getPackageInfo(
+            AndroidMemoryTargetIpcClient.TARGET_PACKAGE,
+            android.content.pm.PackageManager.GET_SERVICES or android.content.pm.PackageManager.GET_PERMISSIONS
+        )
+        val serviceInfo = pm.getServiceInfo(component, 0)
+        assertTrue("Target service must be enabled", serviceInfo.enabled)
+        assertTrue("Target service must be exported for the test client", serviceInfo.exported)
+        assertEquals(AndroidMemoryTargetIpcClient.PERMISSION, serviceInfo.permission)
+        assertEquals(
+            "Signature permission must be granted to the APK Agent Pro test package",
+            android.content.pm.PackageManager.PERMISSION_GRANTED,
+            pm.checkPermission(AndroidMemoryTargetIpcClient.PERMISSION, context.packageName)
+        )
+        assertEquals(AndroidMemoryTargetIpcClient.TARGET_PACKAGE, targetInfo.packageName)
         try {
             val descriptor = client.connect()
             assertNotNull("Separate test target service must bind", descriptor)

@@ -175,7 +175,7 @@ replace_once(tests,
         bb.putInt(36, 112)
         bb.putInt(40, 0x12345678)
         bb.putInt(56, 2)
-        bb.putInt(60, 2000)
+        bb.putInt(60, 2044)
         val mismatch = apkEngine.parseDexHeader("classes.dex", header, 1024L)
         assertFalse(mismatch.isValid)
         assertFalse(mismatch.declaredSizeMatchesEntry)

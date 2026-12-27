@@ -5,7 +5,7 @@ import sys
 import tempfile
 
 project = Path(sys.argv[1]).resolve()
-repo_root = Path(__file__).resolve().parents[1]
+repo_root = Path(__file__).resolve().parents[2]
 patch_gz = repo_root / ".github/patches/p0-approval-isolation.patch.gz"
 markers = {
     project / "app/src/main/java/com/example/engine/ApprovalControlPlane.kt": ["class ApprovalAuditStore", "class SelfUpdateApprovalGate"],

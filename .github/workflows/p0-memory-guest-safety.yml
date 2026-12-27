@@ -176,30 +176,24 @@ jobs:
           emulator-options: -no-window -no-audio -no-boot-anim -no-snapshot
           disable-animations: true
           working-directory: source/Apk_agent_pro
-          script: |
-            set -euo pipefail
-            adb install memorytesttarget/build/outputs/apk/debug/memorytesttarget-debug.apk
-            echo "MEMORY_TARGET_INSTALLED_PATH:"
-            adb shell pm path com.aistudio.apkagentpro.memorytarget
-
-            # Read the actual applicationId from the APK instead of assuming
-            # the generated package suffix remains unchanged.
-            AAPT="$ANDROID_HOME/build-tools/35.0.0/aapt"
-            test -x "$AAPT"
-            APP_PACKAGE="$("$AAPT" dump badging app/build/outputs/apk/debug/app-debug.apk | sed -n "s/^package: name='\\([^']*\\)'.*/\\1/p" | head -n 1)"
-            test -n "$APP_PACKAGE"
-            echo "MEMORY_TARGET_MAIN_APP_PACKAGE=$APP_PACKAGE"
-
-            echo "MEMORY_TARGET_SERVICE_AND_PERMISSION_DECLARATION:"
-            adb shell dumpsys package com.aistudio.apkagentpro.memorytarget | grep -E -i "MemoryTestService|ACCESS_TEST_ENDPOINT|userId=|pkgFlags" || true
-
-            echo "MEMORY_TARGET_MAIN_APP_GRANTED_PERMISSIONS:"
-            adb shell dumpsys package "$APP_PACKAGE" | grep -A 5 -i "grantedPermissions" || true
-
-            # Diagnostic commands are deliberately non-fatal; always proceed
-            # to the instrumented test that performs bindService + Messenger IPC.
-            ./gradlew --no-daemon --init-script ci-shared-debug-signing.init.gradle connectedDebugAndroidTest
-            echo "MEMORY_TARGET_CROSS_APP_BINDER_TESTS_PASSED=true"
+          # The action executes script lines in separate shells. Keep the
+          # complete diagnostic + instrumentation sequence in one shell.
+          script: >-
+            bash -euo pipefail -c 'set -euo pipefail;
+            adb install memorytesttarget/build/outputs/apk/debug/memorytesttarget-debug.apk;
+            echo "MEMORY_TARGET_INSTALLED_PATH:";
+            adb shell pm path com.aistudio.apkagentpro.memorytarget;
+            AAPT="$ANDROID_HOME/build-tools/35.0.0/aapt";
+            test -x "$AAPT";
+            APP_PACKAGE="$("$AAPT" dump badging app/build/outputs/apk/debug/app-debug.apk | sed -n "s/^package: name='\\([^']*\\)'.*/\\1/p" | head -n 1)";
+            test -n "$APP_PACKAGE";
+            echo "MEMORY_TARGET_MAIN_APP_PACKAGE=$APP_PACKAGE";
+            echo "MEMORY_TARGET_SERVICE_AND_PERMISSION_DECLARATION:";
+            adb shell dumpsys package com.aistudio.apkagentpro.memorytarget | grep -E -i "MemoryTestService|ACCESS_TEST_ENDPOINT|userId=|pkgFlags" || true;
+            echo "MEMORY_TARGET_MAIN_APP_GRANTED_PERMISSIONS:";
+            adb shell dumpsys package "$APP_PACKAGE" | grep -A 5 -i "grantedPermissions" || true;
+            ./gradlew --no-daemon --init-script ci-shared-debug-signing.init.gradle connectedDebugAndroidTest;
+            echo "MEMORY_TARGET_CROSS_APP_BINDER_TESTS_PASSED=true'"
 
       - name: Upload build outputs and reports
         if: always()

@@ -166,34 +166,53 @@ jobs:
           echo "APK_SIGNATURE_VERIFIED=true"
           echo "MEMORY_TARGET_APK_BUILT=true"
 
+      - name: Prepare robust emulator integration test script
+        shell: bash
+        working-directory: source/Apk_agent_pro
+        run: |
+          set -euo pipefail
+          cat > run-memory-target-emulator-tests.sh <<'BASH'
+          #!/usr/bin/env bash
+          set -euo pipefail
+          adb install memorytesttarget/build/outputs/apk/debug/memorytesttarget-debug.apk
+          echo "MEMORY_TARGET_INSTALLED_PATH:"
+          adb shell pm path com.aistudio.apkagentpro.memorytarget
+
+          AAPT="${ANDROID_HOME:-/usr/local/lib/android/sdk}/build-tools/35.0.0/aapt"
+          test -x "$AAPT"
+          APP_PACKAGE="$("$AAPT" dump badging app/build/outputs/apk/debug/app-debug.apk | awk -F"'" '/^package: name=/{print $2; exit}')"
+          test -n "$APP_PACKAGE"
+          echo "MEMORY_TARGET_MAIN_APP_PACKAGE=$APP_PACKAGE"
+
+          echo "MEMORY_TARGET_SERVICE_AND_PERMISSION_DECLARATION:"
+          adb shell dumpsys package com.aistudio.apkagentpro.memorytarget | grep -E -i "MemoryTestService|ACCESS_TEST_ENDPOINT|userId=|pkgFlags" || true
+
+          echo "MEMORY_TARGET_MAIN_APP_GRANTED_PERMISSIONS:"
+          adb shell dumpsys package "$APP_PACKAGE" | grep -A 8 -i "grantedPermissions" || true
+          echo "MEMORY_TARGET_PERMISSION_CHECK:"
+          adb shell pm check-permission com.aistudio.apkagentpro.memorytarget.permission.ACCESS_TEST_ENDPOINT "$APP_PACKAGE" || true
+
+          # Diagnostics are non-fatal; always run the real Binder/Messenger test.
+          ./gradlew --no-daemon --init-script ci-shared-debug-signing.init.gradle connectedDebugAndroidTest
+          echo "MEMORY_TARGET_CROSS_APP_BINDER_TESTS_PASSED=true"
+          BASH
+          chmod +x run-memory-target-emulator-tests.sh
+
       - name: Run cross-app Binder integration test on Android emulator
         uses: reactivecircus/android-emulator-runner@v2
         with:
-          api-level: 35
-          target: google_apis
+          # API 30 is sufficient to exercise package visibility and signature
+          # permissions, while the lean AOSP image avoids unnecessary Google
+          # services startup on the TCG-only hosted runner.
+          api-level: 30
+          target: default
           arch: x86_64
           profile: pixel_2
-          emulator-options: -no-window -no-audio -no-boot-anim -no-snapshot
+          # Keep Quick Boot snapshots enabled; no-snapshot forces a slow cold boot.
+          emulator-options: -no-window -no-audio -no-boot-anim -gpu swiftshader_indirect
           disable-animations: true
           working-directory: source/Apk_agent_pro
-          # The action executes script lines in separate shells. Keep the
-          # complete diagnostic + instrumentation sequence in one shell.
-          script: >-
-            bash -euo pipefail -c 'set -euo pipefail;
-            adb install memorytesttarget/build/outputs/apk/debug/memorytesttarget-debug.apk;
-            echo "MEMORY_TARGET_INSTALLED_PATH:";
-            adb shell pm path com.aistudio.apkagentpro.memorytarget;
-            AAPT="$ANDROID_HOME/build-tools/35.0.0/aapt";
-            test -x "$AAPT";
-            APP_PACKAGE="$("$AAPT" dump badging app/build/outputs/apk/debug/app-debug.apk | sed -n "s/^package: name='\\([^']*\\)'.*/\\1/p" | head -n 1)";
-            test -n "$APP_PACKAGE";
-            echo "MEMORY_TARGET_MAIN_APP_PACKAGE=$APP_PACKAGE";
-            echo "MEMORY_TARGET_SERVICE_AND_PERMISSION_DECLARATION:";
-            adb shell dumpsys package com.aistudio.apkagentpro.memorytarget | grep -E -i "MemoryTestService|ACCESS_TEST_ENDPOINT|userId=|pkgFlags" || true;
-            echo "MEMORY_TARGET_MAIN_APP_GRANTED_PERMISSIONS:";
-            adb shell dumpsys package "$APP_PACKAGE" | grep -A 5 -i "grantedPermissions" || true;
-            ./gradlew --no-daemon --init-script ci-shared-debug-signing.init.gradle connectedDebugAndroidTest;
-            echo "MEMORY_TARGET_CROSS_APP_BINDER_TESTS_PASSED=true'"
+          script: bash ./run-memory-target-emulator-tests.sh
 
       - name: Upload build outputs and reports
         if: always()

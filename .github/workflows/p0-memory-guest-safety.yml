@@ -19,6 +19,8 @@ on:
       - .github/scripts/apply_dex_integrity_audit.py
       - .github/scripts/apply_p1_memory_target_ui.py
       - .github/scripts/apply_p1_memory_target_vm.py
+      - .github/scripts/apply_p1_adaptive_patch_planner.py
+      - patch-planner/**
       - .github/scripts/archive_safety.py
 
 permissions:
@@ -56,6 +58,7 @@ jobs:
           python3 .github/scripts/apply_dex_integrity_audit.py source/Apk_agent_pro
           python3 .github/scripts/apply_p1_memory_target_ui.py source/Apk_agent_pro
           python3 .github/scripts/apply_p1_memory_target_vm.py source/Apk_agent_pro
+          python3 .github/scripts/apply_p1_adaptive_patch_planner.py source/Apk_agent_pro
 
       - name: Upload extracted source snapshot for P0 review
         if: always()

@@ -14,6 +14,8 @@ import stat
 import tempfile
 import unittest
 import zipfile
+import sys
+from unittest import mock
 
 MAX_ENTRIES = 20_000
 MAX_ENTRY_BYTES = 256 * 1024 * 1024
@@ -226,6 +228,18 @@ class ArchiveSafetyTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as td:
             self.assertEqual(safe_extract(archive, Path(td)), 1)
 
+    def test_cli_sanitize_generated_does_not_require_destination(self):
+        archive = self.make_zip([
+            ("project/settings.gradle.kts", b"plugins {}"),
+            ("project/app/build/cache.bin", b"A" * 4096),
+        ])
+        with mock.patch.object(sys, "argv", [
+            "archive_safety.py", "--archive", str(archive), "--sanitize-generated"
+        ]):
+            main()
+        with zipfile.ZipFile(archive) as zf:
+            self.assertEqual([i.filename for i in zf.infolist()], ["project/settings.gradle.kts"])
+
 
 def main():
     parser = argparse.ArgumentParser()
@@ -245,10 +259,11 @@ def main():
         if not result.wasSuccessful():
             raise SystemExit(1)
     if args.archive:
-        if not args.destination:
-            parser.error("--destination is required with --archive")
-        count = safe_extract(args.archive, args.destination)
-        print(f"ARCHIVE_SAFE_EXTRACTION_OK=true FILES={count}")
+        if args.destination:
+            count = safe_extract(args.archive, args.destination)
+            print(f"ARCHIVE_SAFE_EXTRACTION_OK=true FILES={count}")
+        elif not args.sanitize_generated:
+            parser.error("--destination is required with --archive unless --sanitize-generated is used")
 
 
 if __name__ == "__main__":

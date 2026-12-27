@@ -25,9 +25,10 @@ permissions:
 jobs:
   validate-source:
     name: Validate workflow and source build
-    # macOS runners provide hardware-backed Android virtualization; Linux hosted
-    # runners fall back to TCG when KVM is unavailable, causing multi-minute boots.
-    runs-on: macos-14
+    runs-on: ubuntu-latest
+    env:
+      # Linux hosted runners may not expose KVM; preserve the supported TCG fallback.
+      ANDROID_I_WANT_MY_TCG: "yes"
     steps:
       - name: Checkout source
         uses: actions/checkout@v4
@@ -199,15 +200,21 @@ jobs:
           BASH
           chmod +x run-memory-target-emulator-tests.sh
 
+      - name: Restore cached Android emulator snapshot
+        uses: actions/cache@v4
+        with:
+          path: ~/.android/avd
+          key: ${{ runner.os }}-apk-agent-pro-api30-pixel2-avd-v1
+
       - name: Run cross-app Binder integration test on Android emulator
         uses: reactivecircus/android-emulator-runner@v2
         with:
-          # Native ARM64 system image on the macOS ARM runner uses hardware
-          # virtualization rather than the very slow Linux TCG fallback.
+          # Reuse the cached AVD snapshot on later runs to avoid repeated cold boots.
           api-level: 30
           target: default
-          arch: arm64-v8a
+          arch: x86_64
           profile: pixel_2
+          avd-name: apk-agent-pro-api30-pixel2
           # Keep Quick Boot snapshots enabled; no-snapshot forces a slow cold boot.
           emulator-options: -no-window -no-audio -no-boot-anim -gpu swiftshader_indirect
           disable-animations: true

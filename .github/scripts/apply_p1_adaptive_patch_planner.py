@@ -575,3 +575,47 @@ print("P1_APK_REPACK_INCLUDES_PATCHED_ASSETS=true")
 
 
 print("P1_ADAPTIVE_PATCH_ENGINE_INTEGRATION_APPLIED=true")
+
+# Preserve legacy workspace-only patch behavior for existing callers/tests while
+# recording APK replacement entries only for selector-approved application patches.
+patch(engine,
+"""        if (result.success) {
+            if (!recordAppliedArchiveEntry(workspaceId, patch)) {""",
+"""        if (result.success) {
+            if (strategyPlan != null && !recordAppliedArchiveEntry(workspaceId, patch)) {""",
+"P1 limit APK manifest to selector-approved patches")
+
+# Keep the original rollback API for existing workspace patch callers. The APK-aware
+# overload above remains the path used by MainViewModel.
+patch(engine,
+"""    private fun appliedEntriesManifest(workspaceId: String) =""",
+"""    suspend fun rollbackPatch(patch: PatchEntity): ModificationResult {
+        val backupId = patch.lastBackupId
+            ?: return ModificationResult(false, "No backup recorded for this patch.")
+        val result = modificationEngine.restoreBackup(backupId)
+        if (result.success) {
+            patchDao.upsert(patch.copy(isApplied = false, updatedAt = System.currentTimeMillis()))
+        }
+        return result
+    }
+
+    private fun appliedEntriesManifest(workspaceId: String) =""",
+"P1 preserve legacy rollback API")
+
+patch(engine,
+"""            replacements[path] = bytes
+        }
+        replacements
+    }
+
+    fun exportPatchToJson""",
+"""            replacements[path] = bytes
+        }
+        return replacements
+    }
+
+    fun exportPatchToJson""",
+"P1 return applied APK replacements")
+
+print("P1_PATCHENGINE_RETURN_AND_COMPATIBILITY_FIX_APPLIED=true")
+

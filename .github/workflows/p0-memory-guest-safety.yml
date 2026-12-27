@@ -38,6 +38,7 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
+          python3 .github/scripts/archive_safety.py --archive Apk_agent_pro.zip --sanitize-generated
           python3 .github/scripts/archive_safety.py --self-test
           python3 .github/scripts/archive_safety.py --archive Apk_agent_pro.zip --destination source
           test -f source/Apk_agent_pro/settings.gradle.kts
@@ -379,7 +380,14 @@ jobs:
               raise SystemExit("PERSIST_SOURCE_PROJECT_ROOT_INVALID")
           archive = pathlib.Path("Apk_agent_pro.zip")
           temporary = archive.with_suffix(".zip.tmp")
-          files = sorted(p for p in source.rglob("*") if p.is_file())
+          generated_dirs = {"build", ".gradle", ".kotlin", ".git", ".idea", ".cxx", ".externalNativeBuild", "captures"}
+          generated_files = {"debug.keystore", "ci-shared-debug-signing.init.gradle", "run-memory-target-emulator-tests.sh", "app-signature.txt", "target-signature.txt", "local.properties"}
+          files = sorted(
+              p for p in source.rglob("*")
+              if p.is_file()
+              and not any(part in generated_dirs for part in p.relative_to(source).parts)
+              and p.name not in generated_files
+          )
           if not files:
               raise SystemExit("PERSIST_SOURCE_EMPTY")
           with zipfile.ZipFile(temporary, "w", compression=zipfile.ZIP_DEFLATED, compresslevel=6) as output:

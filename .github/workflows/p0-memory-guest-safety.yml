@@ -48,18 +48,43 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          python3 .github/scripts/apply_source_overrides.py source/Apk_agent_pro
-          python3 .github/scripts/apply_dex_merge.py source/Apk_agent_pro
-          python3 .github/scripts/apply_memory_lab.py source/Apk_agent_pro
-          python3 .github/scripts/apply_memory_target_adapter.py source/Apk_agent_pro
-          python3 .github/scripts/apply_memory_target_app.py source/Apk_agent_pro
-          python3 .github/scripts/apply_apk_repair.py source/Apk_agent_pro
-          python3 .github/scripts/apply_apk_inspection.py source/Apk_agent_pro
-          python3 .github/scripts/apply_apk_archive_audit.py source/Apk_agent_pro
-          python3 .github/scripts/apply_dex_integrity_audit.py source/Apk_agent_pro
-          python3 .github/scripts/apply_p1_memory_target_ui.py source/Apk_agent_pro
-          python3 .github/scripts/apply_p1_memory_target_vm.py source/Apk_agent_pro
-          python3 .github/scripts/apply_p1_adaptive_patch_planner.py source/Apk_agent_pro
+          project=source/Apk_agent_pro
+          markers=(
+            "app/src/main/java/com/example/engine/DexMergeEngine.kt|object DexMergeEngine"
+            "app/src/main/java/com/example/engine/MemoryTargetAdapter.kt|class AuthorizedMemoryTargetAdapter"
+            "memorytesttarget/src/main/java/com/aistudio/apkagentpro/memorytarget/MemoryTestService.java|class MemoryTestService"
+            "app/src/main/java/com/example/engine/AdaptivePatchGenerator.kt|data class PatchGenerationRequest"
+          )
+          present=0
+          for marker in "${markers[@]}"; do
+            file="${marker%%|*}"
+            text="${marker#*|}"
+            if [[ -f "$project/$file" ]] && grep -Fq "$text" "$project/$file"; then
+              present=$((present + 1))
+            fi
+          done
+          if [[ "$present" -eq "${#markers[@]}" ]]; then
+            echo "ALL_SOURCE_PATCHES_ALREADY_PERSISTED=true"
+            echo "SOURCE_PATCH_MARKERS_VERIFIED=$present"
+          elif [[ "$present" -ne 0 ]]; then
+            echo "SOURCE_PATCH_SET_PARTIAL=true"
+            echo "SOURCE_PATCH_MARKERS_PRESENT=$present/${#markers[@]}"
+            exit 1
+          else
+            echo "SOURCE_PATCH_SET_NOT_YET_PRESENT=true"
+            python3 .github/scripts/apply_source_overrides.py "$project"
+            python3 .github/scripts/apply_dex_merge.py "$project"
+            python3 .github/scripts/apply_memory_lab.py "$project"
+            python3 .github/scripts/apply_memory_target_adapter.py "$project"
+            python3 .github/scripts/apply_memory_target_app.py "$project"
+            python3 .github/scripts/apply_apk_repair.py "$project"
+            python3 .github/scripts/apply_apk_inspection.py "$project"
+            python3 .github/scripts/apply_apk_archive_audit.py "$project"
+            python3 .github/scripts/apply_dex_integrity_audit.py "$project"
+            python3 .github/scripts/apply_p1_memory_target_ui.py "$project"
+            python3 .github/scripts/apply_p1_memory_target_vm.py "$project"
+            python3 .github/scripts/apply_p1_adaptive_patch_planner.py "$project"
+          fi
 
       - name: Upload extracted source snapshot for P0 review
         if: always()

@@ -20,6 +20,8 @@ on:
       - .github/scripts/apply_p1_memory_target_ui.py
       - .github/scripts/apply_p1_memory_target_vm.py
       - .github/scripts/apply_p1_memory_target_hardening.py
+      - .github/scripts/apply_p0_approval_isolation.py
+      - .github/patches/p0-approval-isolation.patch.gz
       - .github/scripts/apply_p1_adaptive_patch_planner.py
       - patch-planner/**
       - .github/scripts/archive_safety.py
@@ -90,6 +92,7 @@ jobs:
           # Run the idempotent P1 identity/audit hardening after the P0 source
           # marker gate; the gate intentionally skips already-persisted P0 patches.
           python3 .github/scripts/apply_p1_memory_target_hardening.py "$project"
+          python3 .github/scripts/apply_p0_approval_isolation.py "$project"
 
       - name: Upload extracted source snapshot for P0 review
         if: always()

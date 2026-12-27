@@ -242,7 +242,12 @@ jobs:
             sleep 2
           done
           test "$(adb shell getprop sys.boot_completed | tr -d '\\r')" = "1"
-          adb shell getprop ro.build.version.sdk
+          ANDROID_SDK="$(adb shell getprop ro.build.version.sdk | tr -d '\\r')"
+          echo "MEMORY_TARGET_ANDROID_API_LEVEL=$ANDROID_SDK"
+          if [[ "$ANDROID_SDK" != "33" ]]; then
+            echo "MEMORY_TARGET_ANDROID_API_LEVEL_MISMATCH: expected=33 actual=$ANDROID_SDK"
+            exit 1
+          fi
           DEVICE_STATE="$(adb get-state)"
           test "$DEVICE_STATE" = "device"
           echo "MEMORY_TARGET_ANDROID_BOOT_COMPLETED=true"
@@ -344,11 +349,11 @@ jobs:
         uses: reactivecircus/android-emulator-runner@v2
         timeout-minutes: 35
         with:
-          api-level: 30
+          api-level: 33
           target: default
           arch: x86_64
           profile: pixel_2
-          avd-name: apk-agent-pro-api30-pixel2
+          avd-name: apk-agent-pro-api33-pixel2
           force-avd-creation: true
           disable-linux-hw-accel: false
           emulator-options: -no-snapshot-save -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim

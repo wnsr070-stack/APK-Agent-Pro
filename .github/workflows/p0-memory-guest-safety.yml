@@ -98,9 +98,17 @@ jobs:
           set +o pipefail
           yes | "$SDKMANAGER" --licenses >/dev/null
           set -o pipefail
-          "$SDKMANAGER" --install "build-tools;35.0.0"
+          # Install the emulator package before the KVM probe. The emulator
+          # runner action is invoked later, so checking its binary beforehand
+          # without installing this SDK package incorrectly reports KVM absent.
+          "$SDKMANAGER" --install "build-tools;35.0.0" "emulator" "platform-tools"
           test -x "$ANDROID_HOME/build-tools/35.0.0/zipalign"
           test -x "$ANDROID_HOME/build-tools/35.0.0/apksigner"
+          test -x "$ANDROID_HOME/emulator/emulator"
+          test -x "$ANDROID_HOME/platform-tools/adb"
+          "$ANDROID_HOME/emulator/emulator" -version
+          echo "ANDROID_EMULATOR_PACKAGE_READY=true"
+          echo "ANDROID_PLATFORM_TOOLS_READY=true"
 
       - name: Build and run unit tests
         shell: bash

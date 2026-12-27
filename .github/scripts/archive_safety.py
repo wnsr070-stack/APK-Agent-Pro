@@ -76,6 +76,69 @@ def validate_archive(zf: zipfile.ZipFile) -> list[tuple[zipfile.ZipInfo, str]]:
     return validated
 
 
+GENERATED_DIRS = {
+    "build", ".gradle", ".kotlin", ".git", ".idea", ".cxx",
+    ".externalNativeBuild", "captures"
+}
+GENERATED_FILES = {
+    "debug.keystore", "ci-shared-debug-signing.init.gradle",
+    "run-memory-target-emulator-tests.sh", "app-signature.txt",
+    "target-signature.txt", "local.properties"
+}
+
+def is_generated_entry(name: str) -> bool:
+    path = PurePosixPath(name)
+    return any(part in GENERATED_DIRS for part in path.parts) or path.name in GENERATED_FILES
+
+
+def sanitize_generated_entries(archive: Path) -> int:
+    """Remove known CI build/cache outputs without extracting untrusted entries."""
+    temporary = archive.with_suffix(archive.suffix + ".sanitized.tmp")
+    removed = 0
+    with zipfile.ZipFile(archive, "r") as source:
+        infos = source.infolist()
+        if len(infos) > MAX_ENTRIES:
+            raise ArchiveSafetyError(f"entry-count limit exceeded: {len(infos)} > {MAX_ENTRIES}")
+        seen: set[str] = set()
+        total = 0
+        retained: list[tuple[zipfile.ZipInfo, str]] = []
+        for info in infos:
+            name = normalized_name(info.filename)
+            key = name.casefold()
+            if key in seen:
+                raise ArchiveSafetyError(f"duplicate normalized ZIP entry: {name}")
+            seen.add(key)
+            mode = (info.external_attr >> 16) & 0xFFFF
+            if stat.S_ISLNK(mode):
+                raise ArchiveSafetyError(f"symbolic-link ZIP entry blocked: {name}")
+            if info.file_size < 0 or info.compress_size < 0 or info.file_size > MAX_ENTRY_BYTES:
+                raise ArchiveSafetyError(f"invalid or oversized ZIP entry metadata: {name}")
+            total += info.file_size
+            if total > MAX_TOTAL_BYTES:
+                raise ArchiveSafetyError(f"total uncompressed size limit exceeded: {total}")
+            if is_generated_entry(name):
+                removed += 1
+                continue
+            if info.file_size:
+                ratio = float('inf') if info.compress_size == 0 else info.file_size / info.compress_size
+                if ratio > MAX_COMPRESSION_RATIO:
+                    raise ArchiveSafetyError(f"compression-ratio limit exceeded for retained entry {name}: {ratio:.1f} > {MAX_COMPRESSION_RATIO}")
+            retained.append((info, name))
+        if removed:
+            with zipfile.ZipFile(temporary, "w", compression=zipfile.ZIP_DEFLATED, compresslevel=6) as output:
+                for info, name in retained:
+                    if info.is_dir():
+                        output.writestr(name.rstrip("/") + "/", b"")
+                        continue
+                    target_info = zipfile.ZipInfo(name)
+                    target_info.compress_type = zipfile.ZIP_DEFLATED
+                    target_info.external_attr = info.external_attr
+                    target_info.date_time = info.date_time
+                    with source.open(info, "r") as input_stream, output.open(target_info, "w") as output_stream:
+                        shutil.copyfileobj(input_stream, output_stream, CHUNK)
+            os.replace(temporary, archive)
+    return removed
+
 def safe_extract(archive: Path, destination: Path) -> int:
     destination.mkdir(parents=True, exist_ok=True)
     root = destination.resolve()
@@ -151,13 +214,31 @@ class ArchiveSafetyTests(unittest.TestCase):
         with zipfile.ZipFile(archive) as zf, self.assertRaises(ArchiveSafetyError):
             validate_archive(zf)
 
+    def test_sanitizer_removes_generated_build_cache_without_extracting_it(self):
+        archive = self.make_zip([
+            ("project/settings.gradle.kts", b"plugins {}"),
+            ("project/app/build/kotlin/cache/outputs.tab", b"A" * 200_000),
+            ("project/debug.keystore", b"temporary-key"),
+        ])
+        self.assertEqual(sanitize_generated_entries(archive), 2)
+        with zipfile.ZipFile(archive) as zf:
+            self.assertEqual([i.filename for i in zf.infolist()], ["project/settings.gradle.kts"])
+        with tempfile.TemporaryDirectory() as td:
+            self.assertEqual(safe_extract(archive, Path(td)), 1)
+
 
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--self-test", action="store_true")
     parser.add_argument("--archive", type=Path)
     parser.add_argument("--destination", type=Path)
+    parser.add_argument("--sanitize-generated", action="store_true")
     args = parser.parse_args()
+    if args.sanitize_generated:
+        if not args.archive:
+            parser.error("--archive is required with --sanitize-generated")
+        removed = sanitize_generated_entries(args.archive)
+        print(f"GENERATED_SOURCE_ENTRIES_REMOVED={removed}")
     if args.self_test:
         suite = unittest.defaultTestLoader.loadTestsFromTestCase(ArchiveSafetyTests)
         result = unittest.TextTestRunner(verbosity=2).run(suite)

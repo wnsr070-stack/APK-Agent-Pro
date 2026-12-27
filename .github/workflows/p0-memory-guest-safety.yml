@@ -368,6 +368,48 @@ jobs:
           working-directory: source/Apk_agent_pro
           script: bash ./run-memory-target-emulator-tests.sh
 
+      - name: Persist verified source changes into the canonical source archive
+        shell: bash
+        run: |
+          set -euo pipefail
+          python3 - <<'PY'
+          import os, pathlib, zipfile
+          source = pathlib.Path("source/Apk_agent_pro")
+          if not (source / "settings.gradle.kts").is_file() or not (source / "app/build.gradle.kts").is_file():
+              raise SystemExit("PERSIST_SOURCE_PROJECT_ROOT_INVALID")
+          archive = pathlib.Path("Apk_agent_pro.zip")
+          temporary = archive.with_suffix(".zip.tmp")
+          files = sorted(p for p in source.rglob("*") if p.is_file())
+          if not files:
+              raise SystemExit("PERSIST_SOURCE_EMPTY")
+          with zipfile.ZipFile(temporary, "w", compression=zipfile.ZIP_DEFLATED, compresslevel=6) as output:
+              for file in files:
+                  output.write(file, file.relative_to(source.parent).as_posix())
+          with zipfile.ZipFile(temporary, "r") as check:
+              bad = check.testzip()
+              if bad:
+                  raise SystemExit("PERSISTED_SOURCE_ZIP_CORRUPT_ENTRY=" + bad)
+              names = check.namelist()
+              if "Apk_agent_pro/settings.gradle.kts" not in names:
+                  raise SystemExit("PERSISTED_SOURCE_SETTINGS_MISSING")
+              hidden = sum(1 for name in names if any(part.startswith(".") for part in pathlib.PurePosixPath(name).parts))
+          os.replace(temporary, archive)
+          print("CANONICAL_SOURCE_ARCHIVE_REBUILT=true")
+          print("CANONICAL_SOURCE_FILES=" + str(len(files)))
+          print("CANONICAL_SOURCE_HIDDEN_ENTRIES=" + str(hidden))
+          print("CANONICAL_SOURCE_ARCHIVE_BYTES=" + str(archive.stat().st_size))
+          PY
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add Apk_agent_pro.zip
+          if git diff --cached --quiet; then
+            echo "CANONICAL_SOURCE_ALREADY_CONTAINS_VERIFIED_PATCHES=true"
+          else
+            git commit -m "chore: persist verified source patches in canonical archive"
+            git push origin "HEAD:${GITHUB_REF_NAME}"
+            echo "CANONICAL_SOURCE_PATCHES_COMMITTED=true"
+          fi
+
       - name: Upload build outputs and reports
         if: always()
         uses: actions/upload-artifact@v4

@@ -26,9 +26,6 @@ jobs:
   validate-source:
     name: Validate workflow and source build
     runs-on: ubuntu-latest
-    env:
-      # Linux hosted runners may not expose KVM; preserve the supported TCG fallback.
-      ANDROID_I_WANT_MY_TCG: "yes"
     steps:
       - name: Checkout source
         uses: actions/checkout@v4
@@ -151,8 +148,8 @@ jobs:
           "$APKSIGNER" verify --verbose --print-certs "$APK" | tee app-signature.txt
           "$ZIPALIGN" -c -v 4 "$TARGET_APK"
           "$APKSIGNER" verify --verbose --print-certs "$TARGET_APK" | tee target-signature.txt
-          APP_CERT="$(sed -n 's/.*certificate SHA-256 digest: //p' app-signature.txt | head -n 1)"
-          TARGET_CERT="$(sed -n 's/.*certificate SHA-256 digest: //p' target-signature.txt | head -n 1)"
+          APP_CERT="$(sed -n 's/.*certificate SHA-256 digest: //p' app-signature.txt)"
+          TARGET_CERT="$(sed -n 's/.*certificate SHA-256 digest: //p' target-signature.txt)"
           test -n "$APP_CERT"
           test -n "$TARGET_CERT"
           if [[ "$APP_CERT" != "$TARGET_CERT" ]]; then
@@ -180,7 +177,8 @@ jobs:
 
           AAPT="${ANDROID_HOME:-/usr/local/lib/android/sdk}/build-tools/35.0.0/aapt"
           test -x "$AAPT"
-          APP_PACKAGE="$("$AAPT" dump badging app/build/outputs/apk/debug/app-debug.apk | awk -F"'" '/^package: name=/{print $2; exit}')"
+          AAPT_BADGING="$("$AAPT" dump badging app/build/outputs/apk/debug/app-debug.apk)"
+          APP_PACKAGE="$(printf '%s\n' "$AAPT_BADGING" | sed -n "s/^package: name='\\([^']*\\)'.*/\\1/p")"
           test -n "$APP_PACKAGE"
           echo "MEMORY_TARGET_MAIN_APP_PACKAGE=$APP_PACKAGE"
 
@@ -200,23 +198,57 @@ jobs:
           BASH
           chmod +x run-memory-target-emulator-tests.sh
 
+      - name: Enable KVM hardware acceleration
+        shell: bash
+        run: |
+          set -euo pipefail
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+          test -e /dev/kvm
+          test -r /dev/kvm
+          test -w /dev/kvm
+          echo "KVM_DEVICE_PERMISSIONS=$(stat -c '%A %U:%G' /dev/kvm)"
+          "$ANDROID_HOME/emulator/emulator" -accel-check
+          echo "ANDROID_EMULATOR_KVM_ACCELERATION_READY=true"
+
       - name: Restore cached Android emulator snapshot
         uses: actions/cache@v4
+        id: avd-cache
         with:
-          path: ~/.android/avd
-          key: ${{ runner.os }}-apk-agent-pro-api30-pixel2-avd-v1
+          path: |
+            ~/.android/avd/*
+            ~/.android/adb*
+          key: ${{ runner.os }}-apk-agent-pro-api30-pixel2-avd-v2
 
-      - name: Run cross-app Binder integration test on Android emulator
+      - name: Create AVD and generate clean snapshot for cache
+        if: steps.avd-cache.outputs.cache-hit != 'true'
         uses: reactivecircus/android-emulator-runner@v2
         with:
-          # Reuse the cached AVD snapshot on later runs to avoid repeated cold boots.
           api-level: 30
           target: default
           arch: x86_64
           profile: pixel_2
           avd-name: apk-agent-pro-api30-pixel2
-          # Keep Quick Boot snapshots enabled; no-snapshot forces a slow cold boot.
-          emulator-options: -no-window -no-audio -no-boot-anim -gpu swiftshader_indirect
+          force-avd-creation: false
+          disable-linux-hw-accel: false
+          emulator-options: -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim
+          disable-animations: false
+          script: echo "ANDROID_AVD_CLEAN_SNAPSHOT_CREATED=true"
+
+      - name: Run cross-app Binder integration test on cached Android emulator
+        uses: reactivecircus/android-emulator-runner@v2
+        timeout-minutes: 25
+        with:
+          api-level: 30
+          target: default
+          arch: x86_64
+          profile: pixel_2
+          avd-name: apk-agent-pro-api30-pixel2
+          force-avd-creation: false
+          disable-linux-hw-accel: false
+          # Reuse the clean snapshot and discard test mutations at shutdown.
+          emulator-options: -no-snapshot-save -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim
           disable-animations: true
           working-directory: source/Apk_agent_pro
           script: bash ./run-memory-target-emulator-tests.sh

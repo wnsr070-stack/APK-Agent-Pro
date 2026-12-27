@@ -9,6 +9,10 @@ pairs = [
      source_root / "app/src/main/java/com/example/engine/AdaptivePatchStrategySelector.kt"),
     (repo / "patch-planner/AdaptivePatchStrategySelectorTest.kt",
      source_root / "app/src/test/java/com/example/engine/AdaptivePatchStrategySelectorTest.kt"),
+    (repo / "patch-planner/AdaptivePatchGenerator.kt",
+     source_root / "app/src/main/java/com/example/engine/AdaptivePatchGenerator.kt"),
+    (repo / "patch-planner/AdaptivePatchGeneratorTest.kt",
+     source_root / "app/src/test/java/com/example/engine/AdaptivePatchGeneratorTest.kt"),
 ]
 for origin, target in pairs:
     if not origin.is_file():

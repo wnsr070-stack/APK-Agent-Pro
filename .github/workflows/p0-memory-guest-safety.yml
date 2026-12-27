@@ -19,6 +19,7 @@ on:
       - .github/scripts/apply_dex_integrity_audit.py
       - .github/scripts/apply_p1_memory_target_ui.py
       - .github/scripts/apply_p1_memory_target_vm.py
+      - .github/scripts/apply_p1_memory_target_hardening.py
       - .github/scripts/apply_p1_adaptive_patch_planner.py
       - patch-planner/**
       - .github/scripts/archive_safety.py
@@ -85,6 +86,10 @@ jobs:
             python3 .github/scripts/apply_p1_memory_target_vm.py "$project"
             python3 .github/scripts/apply_p1_adaptive_patch_planner.py "$project"
           fi
+
+          # Run the idempotent P1 identity/audit hardening after the P0 source
+          # marker gate; the gate intentionally skips already-persisted P0 patches.
+          python3 .github/scripts/apply_p1_memory_target_hardening.py "$project"
 
       - name: Upload extracted source snapshot for P0 review
         if: always()

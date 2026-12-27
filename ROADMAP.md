@@ -10,6 +10,16 @@
 - Risk findings are advisory by default: show the reason, likely impact, evidence, confidence, and recommended action, then let the user choose whether to proceed or cancel. Do not silently impose a risk-based release decision. Hard technical failures that make an artifact invalid (for example, corrupt APK or failed signing) must still be reported honestly and cannot be relabeled as a successful deliverable.
 - Build a capability/health registry for every tool and agent. A feature is "available" only when its implementation and required dependencies are verified; unsupported operations must be marked unavailable with a reason, never simulated.
 
+## Product outcome — non-negotiable acceptance criteria
+- APK-Agent-Pro is an offensive APK analysis and modification workbench for apps the user owns or is explicitly authorized to assess. It is not merely a scanner, report generator, or cosmetic test harness.
+- The primary deliverable for an APK modification task is a separate, rebuilt, signed APK containing the requested effective changes. The tool must perform the changes in the APK's actual code/resources/runtime integration as appropriate to the selected method; a proposal, source-workspace edit, diff, simulation, or successful build alone is not the deliverable.
+- The user must be able to install and launch the exported APK and observe the requested modification working. Installation, launch, and behavior are separate acceptance gates. If any gate fails, report the exact failure and do not label the modification successful.
+- Preserve the original APK unchanged and export the modified APK as a distinct artifact with package/version, signing-certificate fingerprint, SHA-256, and direct download link. The user may compare original and modified builds independently in a separate environment.
+- The modification engine must support target-specific, evidence-driven techniques across the APK layers that are technically applicable, rather than limiting the product to fixed text replacements or a single patch catalogue. Unsupported or incompatible targets must be reported honestly.
+- Purchase and entitlement security is a first-class offensive-modification objective, not a superficial Sandbox-only checkbox. For owned/authorized apps, the tool must analyze and attempt to demonstrate weaknesses in purchase flow and entitlement enforcement, including client-side trust, receipt validation, replay and duplicate processing, local-state tampering, user/product binding, and incorrect grant/revocation behavior. It must produce a modified APK for permitted controlled demonstrations and clearly show whether the requested behavior actually took effect.
+- Purchase testing may use controlled test entitlements, test backends, license testers, and app-owned validation paths to prove flaws without creating unauthorized real-world charges, paid entitlements, or bypassing live Google Play payment. Do not build a general-purpose mechanism for fraudulent live purchases or entitlement theft.
+- Reports and automated checks are supporting evidence for the installable modified-APK deliverable; they are not substitutes for it.
+
 ## Delivery sequence
 
 ### 0. P0 foundation — completed baseline, continue hardening
@@ -37,8 +47,8 @@
 - Rebuild, signing, certificate reporting, post-build APK verification, and a standalone modified APK artifact for APK-based workflows.
 - Add archive safety limits: duplicate entry rejection, entry-count and decompressed-size ceilings, compression-ratio checks, path traversal protection, and bounded streaming instead of unbounded readBytes().
 - Verify actual ZIP data alignment on the final APK; do not claim zipalign unless a real alignment operation and post-build verifier ran.
-- Support authorized behavior experiments and controlled modification scenarios; do not ship recipes for bypassing third-party purchases, licenses, DRM, or anti-cheat.
-- For purchase/entitlement logic in owned apps, support meaningful security testing with test products, license-tester accounts, sandbox billing, controlled test receipts, and test backends. Validate receipt handling, replay/idempotency, duplicate grants, pending/cancelled/error states, local-state tampering, and client/server consistency without creating real paid entitlements or bypassing live payment.
+- Support actual code/resource/runtime modifications and export installable APKs for owned/authorized targets; do not reduce this lab to reports or simulated outcomes. Purchase/entitlement changes must be scoped to controlled app-owned demonstrations and must not enable fraudulent live purchases or unauthorized paid-entitlement grants.
+- For purchase/entitlement logic in owned apps, provide offensive, target-specific analysis and modification attempts—not only passive checks or Sandbox smoke tests. Exercise receipt validation, replay/idempotency, duplicate grants, pending/cancelled/error states, local-state tampering, user/product binding, and client/server enforcement; where a weakness is demonstrated, build a separate modified APK for a controlled, observable proof of impact. Use test entitlements/test backends or app-owned controlled validation paths; do not mint unauthorized real paid entitlements or bypass live Google Play payment.
 
 ### 3. Multi-Method Modification & Runtime Lab
 The application must not assume one modification technique fits every target. Inspect compatibility and select from these distinct methods:

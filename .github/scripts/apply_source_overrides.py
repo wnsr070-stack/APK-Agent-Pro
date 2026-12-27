@@ -4,6 +4,41 @@ import sys
 project = Path(sys.argv[1]).resolve()
 src = project / "app/src/main/java/com/example"
 
+# The canonical source archive now contains these changes. Make this CI step
+# safely repeatable: skip a fully persisted patch set and fail closed on a
+# partially patched tree rather than applying a mixture of old/new anchors.
+required_markers = {
+    "adb_emulator_isolation": (src / "engine/VirtualLabController.kt", "No emulator serial explicitly configured; no device is auto-selected."),
+    "dex_partial_replacement_guard": (src / "engine/PatchLabEngine.kt", "Unsafe partial DEX replacement rejected"),
+    "capability_based_tool_policy": (src / "engine/ToolRepository.kt", "private val prohibitedCapabilities = setOf("),
+    "direct_chat_router": (src / "agent/AgentCoordinator.kt", "object AgentRequestRouter"),
+    "multi_turn_chat": (src / "agent/AiProviderClient.kt", "conversationHistory: List<Pair<String, String>> = emptyList()"),
+    "explicit_chat_context_consent": (src / "ui/screens/WorkspaceScreen.kt", "Allow sending my message and recent chat context to the configured AI provider"),
+    "routing_regression_tests": (project / "app/src/test/java/com/example/CoordinatorRoutingAndP0Test.kt", 'assertTrue(AgentRequestRouter.isOperationalRequest("شوفي سجل التشغيل"))'),
+    "internal_agent_log_routing": (src / "agent/AgentCoordinator.kt", "if (msg.role != null && !msg.requiresApproval"),
+    "final_task_summary": (src / "agent/AgentCoordinator.kt", 'statusBadge = "FINAL"'),
+}
+marker_state = {
+    name: path.exists() and marker in path.read_text(encoding="utf-8")
+    for name, (path, marker) in required_markers.items()
+}
+settings_text = (project / "settings.gradle.kts").read_text(encoding="utf-8")
+marker_state["foojay_resolver_removed"] = "foojay-resolver-convention" not in settings_text
+
+if all(marker_state.values()):
+    print("SOURCE_OVERRIDES_ALREADY_PERSISTED=true")
+    print("SOURCE_OVERRIDE_MARKERS=" + ",".join(sorted(marker_state)))
+    print("SOURCE_OVERRIDES_APPLIED=false")
+    sys.exit(0)
+if any(marker_state.values()):
+    missing = sorted(name for name, present in marker_state.items() if not present)
+    present = sorted(name for name, is_present in marker_state.items() if is_present)
+    raise SystemExit(
+        "SOURCE_OVERRIDES_PARTIAL_STATE: refusing mixed patch application; "
+        + "present=" + ",".join(present)
+        + "; missing=" + ",".join(missing)
+    )
+
 def replace_once(path, old, new, label):
     value = path.read_text(encoding="utf-8")
     if value.count(old) != 1:

@@ -25,10 +25,9 @@ permissions:
 jobs:
   validate-source:
     name: Validate workflow and source build
-    runs-on: ubuntu-latest
-    env:
-      # Ensure the emulator subprocess inherits TCG fallback on hosted Linux runners.
-      ANDROID_I_WANT_MY_TCG: "yes"
+    # macOS runners provide hardware-backed Android virtualization; Linux hosted
+    # runners fall back to TCG when KVM is unavailable, causing multi-minute boots.
+    runs-on: macos-14
     steps:
       - name: Checkout source
         uses: actions/checkout@v4
@@ -185,10 +184,12 @@ jobs:
           echo "MEMORY_TARGET_MAIN_APP_PACKAGE=$APP_PACKAGE"
 
           echo "MEMORY_TARGET_SERVICE_AND_PERMISSION_DECLARATION:"
-          adb shell dumpsys package com.aistudio.apkagentpro.memorytarget | grep -E -i "MemoryTestService|ACCESS_TEST_ENDPOINT|userId=|pkgFlags" || true
+          TARGET_PACKAGE_DUMP="$(adb shell dumpsys package com.aistudio.apkagentpro.memorytarget 2>&1)"
+          grep -E -i "MemoryTestService|ACCESS_TEST_ENDPOINT|userId=|pkgFlags" <<<"$TARGET_PACKAGE_DUMP" || true
 
           echo "MEMORY_TARGET_MAIN_APP_GRANTED_PERMISSIONS:"
-          adb shell dumpsys package "$APP_PACKAGE" | grep -A 8 -i "grantedPermissions" || true
+          MAIN_PACKAGE_DUMP="$(adb shell dumpsys package "$APP_PACKAGE" 2>&1)"
+          grep -A 8 -i "grantedPermissions" <<<"$MAIN_PACKAGE_DUMP" || true
           echo "MEMORY_TARGET_PERMISSION_CHECK:"
           adb shell pm check-permission com.aistudio.apkagentpro.memorytarget.permission.ACCESS_TEST_ENDPOINT "$APP_PACKAGE" || true
 
@@ -201,12 +202,11 @@ jobs:
       - name: Run cross-app Binder integration test on Android emulator
         uses: reactivecircus/android-emulator-runner@v2
         with:
-          # API 30 is sufficient to exercise package visibility and signature
-          # permissions, while the lean AOSP image avoids unnecessary Google
-          # services startup on the TCG-only hosted runner.
+          # Native ARM64 system image on the macOS ARM runner uses hardware
+          # virtualization rather than the very slow Linux TCG fallback.
           api-level: 30
           target: default
-          arch: x86_64
+          arch: arm64-v8a
           profile: pixel_2
           # Keep Quick Boot snapshots enabled; no-snapshot forces a slow cold boot.
           emulator-options: -no-window -no-audio -no-boot-anim -gpu swiftshader_indirect

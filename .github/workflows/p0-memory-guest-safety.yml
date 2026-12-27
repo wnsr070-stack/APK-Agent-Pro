@@ -115,6 +115,18 @@ jobs:
           echo "ANDROID_EMULATOR_PACKAGE_READY=true"
           echo "ANDROID_PLATFORM_TOOLS_READY=true"
 
+      # Reuse resolved Gradle modules between CI runs to reduce repeated
+      # requests to public artifact repositories (including Maven Central).
+      - name: Cache Gradle dependencies
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.gradle/caches/modules-2
+            ~/.gradle/wrapper/dists
+          key: gradle-${{ runner.os }}-${{ hashFiles('Apk_agent_pro.zip') }}
+          restore-keys: |
+            gradle-${{ runner.os }}-
+
       - name: Build and run unit tests
         shell: bash
         working-directory: source/Apk_agent_pro
@@ -149,8 +161,44 @@ jobs:
               println("CI_SHARED_DEBUG_SIGNING_CONFIGURED=" + project.path)
             }
           }
+
+          // Route Maven Central requests through Google's public GCS mirror.
+          // Maven Central began enforcing aggregate 429 rate limits; retrying
+          // the same endpoint harder can worsen throttling, so use a mirror
+          // and retain the Gradle module cache between CI runs instead.
+          def centralMirror = uri('https://maven-central.storage-download.googleapis.com/maven2/')
+          def redirectCentralRepositories = { repositories ->
+            repositories.whenObjectAdded { repository ->
+              if (repository instanceof org.gradle.api.artifacts.repositories.MavenArtifactRepository &&
+                  repository.url.host == 'repo.maven.apache.org') {
+                println("CI_MAVEN_CENTRAL_MIRROR_REDIRECT=" + repository.name)
+                repository.url = centralMirror
+              }
+            }
+            repositories.each { repository ->
+              if (repository instanceof org.gradle.api.artifacts.repositories.MavenArtifactRepository &&
+                  repository.url.host == 'repo.maven.apache.org') {
+                println("CI_MAVEN_CENTRAL_MIRROR_REDIRECT=" + repository.name)
+                repository.url = centralMirror
+              }
+            }
+          }
+
+          gradle.settingsEvaluated { settings ->
+            redirectCentralRepositories(settings.pluginManagement.repositories)
+            redirectCentralRepositories(settings.dependencyResolutionManagement.repositories)
+          }
+          gradle.beforeProject { project ->
+            redirectCentralRepositories(project.repositories)
+          }
           EOF
-          ./gradlew --no-daemon --init-script ci-shared-debug-signing.init.gradle :app:assembleDebug :memorytesttarget:assembleDebug :app:testDebugUnitTest
+          # The AndroidUnitTest task currently exposes a non-serializable
+          # ArtifactCollection to Gradle's Configuration Cache. This is a
+          # cache-compatibility issue, distinct from dependency download errors.
+          # Disable Configuration Cache for CI validation until the Android
+          # Gradle Plugin task is compatible; keep normal Gradle dependency
+          # caching enabled via actions/cache above.
+          ./gradlew --no-daemon --no-configuration-cache --init-script ci-shared-debug-signing.init.gradle :app:assembleDebug :memorytesttarget:assembleDebug :app:testDebugUnitTest
           APK="app/build/outputs/apk/debug/app-debug.apk"
           TARGET_APK="memorytesttarget/build/outputs/apk/debug/memorytesttarget-debug.apk"
           test -s "$APK"
@@ -223,7 +271,7 @@ jobs:
           adb shell pm check-permission com.aistudio.apkagentpro.memorytarget.permission.ACCESS_TEST_ENDPOINT "$APP_PACKAGE" || true
 
           # Diagnostics are non-fatal; always run the real Binder/Messenger test.
-          ./gradlew --no-daemon --init-script ci-shared-debug-signing.init.gradle connectedDebugAndroidTest
+          ./gradlew --no-daemon --no-configuration-cache --init-script ci-shared-debug-signing.init.gradle connectedDebugAndroidTest
 
           RESULTS_DIR="app/build/outputs/androidTest-results/connected/debug"
           test -d "$RESULTS_DIR"

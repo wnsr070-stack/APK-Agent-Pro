@@ -330,4 +330,248 @@ patch(activity,
                         onBack = { navController.popBackStack() },""", "P1 pass target identity")
 
 print("P1_ADAPTIVE_PATCH_STRATEGY_SELECTOR_APPLIED=true")
+screen = base / "ui/screens/PatchManagerScreen.kt"
+patch(screen, "import androidx.compose.material3.Checkbox\n", "", "P1 remove ownership checkbox import")
+patch(screen, "    var targetAuthorizationVerified by remember { mutableStateOf(false) }\n",
+"""    var ownershipQuestionFor by remember { mutableStateOf<PatchEntity?>(null) }
+    var pendingOwnershipAction by remember { mutableStateOf("apply") }
+    var ownershipConfirmedPackage by remember { mutableStateOf<String?>(null) }
+""", "P1 simple ownership question state")
+patch(screen,
+"""        Row(
+            modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 6.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Checkbox(checked = targetAuthorizationVerified, onCheckedChange = { targetAuthorizationVerified = it })
+            Text(
+                if (isAr) "أؤكد أنني أملك APK المحدد أو لدي تصريح صريح بتعديله" else "I own this APK or have explicit authorization to modify it",
+                style = MaterialTheme.typography.bodySmall
+            )
+        }
+""", "", "P1 remove ownership checkbox UI")
+patch(screen,
+"""                                        scope.launch {
+                                            previewResult = patch to onPreviewPatch(patch, targetAuthorizationVerified)
+                                        }
+""",
+"""                                        if (ownershipConfirmedPackage == patch.targetAppPackage) {
+                                            scope.launch { previewResult = patch to onPreviewPatch(patch, true) }
+                                        } else {
+                                            pendingOwnershipAction = "preview"
+                                            ownershipQuestionFor = patch
+                                        }
+""", "P1 preview simple ownership question")
+patch(screen,
+"""                                        onClick = { onApplyPatch(patch, targetAuthorizationVerified) },
+                                        enabled = patch.isTrusted && targetAuthorizationVerified,
+""",
+"""                                        onClick = {
+                                            if (ownershipConfirmedPackage == patch.targetAppPackage) onApplyPatch(patch, true)
+                                            else {
+                                                pendingOwnershipAction = "apply"
+                                                ownershipQuestionFor = patch
+                                            }
+                                        },
+                                        enabled = patch.isTrusted,
+""", "P1 apply simple ownership question")
+patch(screen, "    if (showAddDialog) {\n",
+"""    ownershipQuestionFor?.let { patch ->
+        AlertDialog(
+            onDismissRequest = { ownershipQuestionFor = null },
+            containerColor = MaterialTheme.colorScheme.surface,
+            title = { Text(if (isAr) "التطبيق ده بتاعك؟" else "Is this your app?") },
+            text = {
+                Text(
+                    if (isAr) patch.targetAppPackage + " — هل التطبيق ده ملكك أو عندك تصريح بتعديله؟"
+                    else patch.targetAppPackage + " — Do you own this app or have permission to modify it?"
+                )
+            },
+            dismissButton = {
+                TextButton(onClick = { ownershipQuestionFor = null }) {
+                    Text(if (isAr) "لا" else "No")
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = {
+                    ownershipConfirmedPackage = patch.targetAppPackage
+                    ownershipQuestionFor = null
+                    if (pendingOwnershipAction == "preview") {
+                        scope.launch { previewResult = patch to onPreviewPatch(patch, true) }
+                    } else {
+                        onApplyPatch(patch, true)
+                    }
+                }) { Text(if (isAr) "أيوه، بتاعي" else "Yes, it's mine") }
+            }
+        )
+    }
+
+    if (showAddDialog) {
+""", "P1 simple ownership confirmation dialog")
+
+engine = base / "engine/PatchEngine.kt"
+patch(engine, "import org.json.JSONObject\n",
+      "import org.json.JSONObject\nimport org.json.JSONArray\n", "P1 manifest JSONArray import")
+patch(engine,
+"""        if (result.success) {
+            patchDao.upsert(
+                patch.copy(
+                    isApplied = true,
+                    lastBackupId = result.backupId,
+                    updatedAt = System.currentTimeMillis()
+                )
+            )
+        }
+""",
+"""        if (result.success) {
+            if (!recordAppliedArchiveEntry(workspaceId, patch)) {
+                result.backupId?.let { modificationEngine.restoreBackup(it) }
+                return ModificationResult(false, "Patch workspace update was rolled back because the APK replacement manifest could not be recorded safely.")
+            }
+            patchDao.upsert(
+                patch.copy(
+                    isApplied = true,
+                    lastBackupId = result.backupId,
+                    updatedAt = System.currentTimeMillis()
+                )
+            )
+        }
+""", "P1 record APK replacement manifest on apply")
+patch(engine,
+"""    suspend fun rollbackPatch(patch: PatchEntity): ModificationResult {
+        val backupId = patch.lastBackupId
+            ?: return ModificationResult(false, "No backup recorded for this patch.")
+        val result = modificationEngine.restoreBackup(backupId)
+        if (result.success) {
+            patchDao.upsert(patch.copy(isApplied = false, updatedAt = System.currentTimeMillis()))
+        }
+        return result
+    }
+""",
+"""    suspend fun rollbackPatch(workspaceId: String, patch: PatchEntity): ModificationResult {
+        val backupId = patch.lastBackupId
+            ?: return ModificationResult(false, "No backup recorded for this patch.")
+        val result = modificationEngine.restoreBackup(backupId)
+        if (result.success) {
+            if (!removeAppliedArchiveEntry(workspaceId, patch)) {
+                return ModificationResult(false, "Workspace rollback completed, but the APK replacement manifest could not be updated. Rebuild is blocked until the manifest is repaired.")
+            }
+            patchDao.upsert(patch.copy(isApplied = false, updatedAt = System.currentTimeMillis()))
+        }
+        return result
+    }
+
+    private fun appliedEntriesManifest(workspaceId: String) =
+        java.io.File(modificationEngine.getWorkspaceDir(workspaceId), ".apk_agent_pro_applied_entries.json")
+
+    private fun writeAppliedEntriesManifest(file: java.io.File, root: JSONObject): Boolean {
+        val temp = java.io.File(file.parentFile, file.name + ".tmp")
+        return runCatching {
+            temp.writeText(root.toString(2), Charsets.UTF_8)
+            if (file.exists() && !file.delete()) throw IllegalStateException("Cannot replace applied-entry manifest")
+            if (!temp.renameTo(file)) throw IllegalStateException("Cannot finalize applied-entry manifest")
+            true
+        }.getOrDefault(false).also { if (temp.exists()) temp.delete() }
+    }
+
+    private fun recordAppliedArchiveEntry(workspaceId: String, patch: PatchEntity): Boolean = runCatching {
+        val path = patch.targetFilePath
+        if (!(path.startsWith("assets/") || path.startsWith("res/raw/")) || path.contains('\\') || path.split('/').any { it.isBlank() || it == "." || it == ".." }) return@runCatching false
+        val target = modificationEngine.resolveSafeChild(modificationEngine.getWorkspaceDir(workspaceId), path) ?: return@runCatching false
+        if (!target.isFile || target.length() > 8L * 1024L * 1024L) return@runCatching false
+        val bytes = target.readBytes()
+        val manifest = appliedEntriesManifest(workspaceId)
+        val root = if (manifest.isFile) JSONObject(manifest.readText(Charsets.UTF_8)) else JSONObject()
+        val existingPackage = root.optString("packageName", "")
+        val existingVersion = root.optString("versionName", "")
+        if ((existingPackage.isNotBlank() && existingPackage != patch.targetAppPackage) ||
+            (existingVersion.isNotBlank() && existingVersion != patch.targetVersion)) return@runCatching false
+        val old = root.optJSONArray("entries") ?: JSONArray()
+        val byPath = linkedMapOf<String, JSONObject>()
+        for (i in 0 until old.length()) {
+            val item = old.optJSONObject(i) ?: continue
+            val oldPath = item.optString("path", "")
+            if (oldPath.isNotBlank() && oldPath != path) byPath[oldPath] = item
+        }
+        byPath[path] = JSONObject().put("path", path).put("sha256", HashUtils.sha256(bytes)).put("size", bytes.size)
+        val entries = JSONArray()
+        byPath.values.forEach { entries.put(it) }
+        val updated = JSONObject().put("schema", 1).put("packageName", patch.targetAppPackage)
+            .put("versionName", patch.targetVersion).put("entries", entries)
+        writeAppliedEntriesManifest(manifest, updated)
+    }.getOrDefault(false)
+
+    private fun removeAppliedArchiveEntry(workspaceId: String, patch: PatchEntity): Boolean = runCatching {
+        val manifest = appliedEntriesManifest(workspaceId)
+        if (!manifest.exists()) return@runCatching true
+        val root = JSONObject(manifest.readText(Charsets.UTF_8))
+        if (root.optString("packageName") != patch.targetAppPackage || root.optString("versionName") != patch.targetVersion) return@runCatching false
+        val old = root.optJSONArray("entries") ?: JSONArray()
+        val entries = JSONArray()
+        for (i in 0 until old.length()) {
+            val item = old.optJSONObject(i) ?: continue
+            if (item.optString("path") != patch.targetFilePath) entries.put(item)
+        }
+        root.put("entries", entries)
+        writeAppliedEntriesManifest(manifest, root)
+    }.getOrDefault(false)
+
+    fun readAppliedArchiveEntries(workspaceId: String, expectedPackage: String, expectedVersion: String): Map<String, ByteArray> {
+        val manifest = appliedEntriesManifest(workspaceId)
+        if (!manifest.exists()) return emptyMap()
+        val root = JSONObject(manifest.readText(Charsets.UTF_8))
+        require(root.optInt("schema", -1) == 1) { "Unsupported applied-entry manifest schema." }
+        require(root.optString("packageName") == expectedPackage && root.optString("versionName") == expectedVersion) {
+            "Applied patch manifest does not match the currently analyzed APK package/version."
+        }
+        val entries = root.optJSONArray("entries") ?: JSONArray()
+        val replacements = linkedMapOf<String, ByteArray>()
+        for (i in 0 until entries.length()) {
+            val item = entries.optJSONObject(i) ?: error("Invalid applied-entry manifest record.")
+            val path = item.optString("path", "")
+            require((path.startsWith("assets/") || path.startsWith("res/raw/")) && !path.contains('\\') &&
+                path.split('/').none { it.isBlank() || it == "." || it == ".." }) { "Unsafe APK replacement path in manifest." }
+            val file = modificationEngine.resolveSafeChild(modificationEngine.getWorkspaceDir(workspaceId), path)
+                ?: error("Unsafe workspace replacement path.")
+            require(file.isFile && file.length() <= 8L * 1024L * 1024L) { "APK replacement file missing or oversized: " + path }
+            val bytes = file.readBytes()
+            require(bytes.size == item.optInt("size", -1) && HashUtils.sha256(bytes) == item.optString("sha256")) {
+                "APK replacement integrity check failed: " + path
+            }
+            replacements[path] = bytes
+        }
+        replacements
+    }
+""", "P1 applied-entry manifest and rollback integration")
+
+vm = base / "ui/MainViewModel.kt"
+patch(vm, "val res = patchEngine.rollbackPatch(patch)",
+      "val res = patchEngine.rollbackPatch(_uiState.value.activeWorkspaceId, patch)", "P1 rollback manifest workspace")
+patch(vm,
+"""                    val replacements = if (rebuiltDex.exists() && rebuiltDex.length() > 0L) {
+                        mapOf("classes.dex" to rebuiltDex.readBytes())
+                    } else {
+                        emptyMap()
+                    }
+""",
+"""                    val analyzed = _uiState.value.analysisReport
+                        ?: throw IllegalStateException("Analyze the exact source APK before rebuilding applied patches.")
+                    require(analyzed.packageName.isNotBlank() && analyzed.versionName.isNotBlank()) {
+                        "APK package/version metadata is required before rebuilding applied patches."
+                    }
+                    val assetReplacements = patchEngine.readAppliedArchiveEntries(
+                        workspaceId = wsId,
+                        expectedPackage = analyzed.packageName,
+                        expectedVersion = analyzed.versionName
+                    )
+                    val dexReplacements = if (rebuiltDex.exists() && rebuiltDex.length() > 0L) {
+                        mapOf("classes.dex" to rebuiltDex.readBytes())
+                    } else emptyMap()
+                    val replacements = assetReplacements + dexReplacements
+""", "P1 include applied workspace assets in APK rebuild")
+
+print("P1_SIMPLE_OWNERSHIP_QUESTION_APPLIED=true")
+print("P1_APPLIED_ENTRY_MANIFEST_APPLIED=true")
+print("P1_APK_REPACK_INCLUDES_PATCHED_ASSETS=true")
+
+
 print("P1_ADAPTIVE_PATCH_ENGINE_INTEGRATION_APPLIED=true")

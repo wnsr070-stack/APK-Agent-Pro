@@ -475,7 +475,7 @@ patch(engine,
 
     private fun recordAppliedArchiveEntry(workspaceId: String, patch: PatchEntity): Boolean = runCatching {
         val path = patch.targetFilePath
-        if (!(path.startsWith("assets/") || path.startsWith("res/raw/")) || path.contains('\\') || path.split('/').any { it.isBlank() || it == "." || it == ".." }) return@runCatching false
+        if (!(path.startsWith("assets/") || path.startsWith("res/raw/")) || path.contains('\\\\') || path.split('/').any { it.isBlank() || it == "." || it == ".." }) return@runCatching false
         val target = modificationEngine.resolveSafeChild(modificationEngine.getWorkspaceDir(workspaceId), path) ?: return@runCatching false
         if (!target.isFile || target.length() > 8L * 1024L * 1024L) return@runCatching false
         val bytes = target.readBytes()
@@ -528,7 +528,7 @@ patch(engine,
         for (i in 0 until entries.length()) {
             val item = entries.optJSONObject(i) ?: error("Invalid applied-entry manifest record.")
             val path = item.optString("path", "")
-            require((path.startsWith("assets/") || path.startsWith("res/raw/")) && !path.contains('\\') &&
+            require((path.startsWith("assets/") || path.startsWith("res/raw/")) && !path.contains('\\\\') &&
                 path.split('/').none { it.isBlank() || it == "." || it == ".." }) { "Unsafe APK replacement path in manifest." }
             val file = modificationEngine.resolveSafeChild(modificationEngine.getWorkspaceDir(workspaceId), path)
                 ?: error("Unsafe workspace replacement path.")

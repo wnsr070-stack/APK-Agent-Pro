@@ -184,9 +184,26 @@ jobs:
           cat > run-memory-target-emulator-tests.sh <<'BASH'
           #!/usr/bin/env bash
           set -euo pipefail
-          adb install memorytesttarget/build/outputs/apk/debug/memorytesttarget-debug.apk
-          echo "MEMORY_TARGET_INSTALLED_PATH:"
-          adb shell pm path com.aistudio.apkagentpro.memorytarget
+          echo "MEMORY_TARGET_WAITING_FOR_BOOT=true"
+          adb wait-for-device
+          for attempt in $(seq 1 90); do
+            BOOT_COMPLETED="$(adb shell getprop sys.boot_completed 2>/dev/null | tr -d '\\r' || true)"
+            if [[ "$BOOT_COMPLETED" == "1" ]]; then
+              break
+            fi
+            sleep 2
+          done
+          test "$(adb shell getprop sys.boot_completed | tr -d '\\r')" = "1"
+          adb shell getprop ro.build.version.sdk
+          DEVICE_STATE="$(adb get-state)"
+          test "$DEVICE_STATE" = "device"
+          echo "MEMORY_TARGET_ANDROID_BOOT_COMPLETED=true"
+          echo "MEMORY_TARGET_ADB_DEVICE_STATE=$DEVICE_STATE"
+
+          adb install -r memorytesttarget/build/outputs/apk/debug/memorytesttarget-debug.apk
+          TARGET_PATH="$(adb shell pm path com.aistudio.apkagentpro.memorytarget)"
+          test -n "$TARGET_PATH"
+          echo "MEMORY_TARGET_INSTALLED_PATH=$TARGET_PATH"
 
           AAPT="${ANDROID_HOME:-/usr/local/lib/android/sdk}/build-tools/35.0.0/aapt"
           test -x "$AAPT"
@@ -207,6 +224,24 @@ jobs:
 
           # Diagnostics are non-fatal; always run the real Binder/Messenger test.
           ./gradlew --no-daemon --init-script ci-shared-debug-signing.init.gradle connectedDebugAndroidTest
+
+          RESULTS_DIR="app/build/outputs/androidTest-results/connected/debug"
+          test -d "$RESULTS_DIR"
+          python3 - "$RESULTS_DIR" <<'PY'
+          import pathlib, sys, xml.etree.ElementTree as ET
+          root = pathlib.Path(sys.argv[1])
+          files = sorted(root.rglob("TEST-*.xml"))
+          if not files:
+              raise SystemExit("MEMORY_TARGET_ANDROID_TEST_XML_MISSING")
+          totals = {"tests": 0, "failures": 0, "errors": 0, "skipped": 0}
+          for path in files:
+              node = ET.parse(path).getroot()
+              for key in totals:
+                  totals[key] += int(node.attrib.get(key, "0"))
+          print("MEMORY_TARGET_ANDROID_TEST_TOTALS=" + repr(totals))
+          if totals["tests"] < 1 or totals["failures"] or totals["errors"]:
+              raise SystemExit("MEMORY_TARGET_ANDROID_TESTS_NOT_CLEAN")
+          PY
           echo "MEMORY_TARGET_CROSS_APP_BINDER_TESTS_PASSED=true"
           BASH
           chmod +x run-memory-target-emulator-tests.sh
@@ -248,51 +283,26 @@ jobs:
             echo "kvm_available=false" >> "$GITHUB_OUTPUT"
           fi
 
-      - name: Report emulator integration test availability
+      - name: Fail clearly when hardware acceleration is unavailable
         if: steps.kvm-check.outputs.kvm_available != 'true'
         shell: bash
         run: |
-          echo "::warning::Emulator-backed Binder integration tests were skipped because KVM acceleration is unavailable."
-          echo "MEMORY_TARGET_CROSS_APP_BINDER_TESTS=SKIPPED_KVM_UNAVAILABLE"
+          echo "MEMORY_TARGET_CROSS_APP_BINDER_TESTS=NOT_RUN_KVM_UNAVAILABLE"
+          echo "::error::KVM is unavailable; refusing to report emulator integration as successful."
+          exit 1
 
-      - name: Restore cached Android emulator snapshot
+      - name: Create, boot, and test on one Android emulator session
         if: steps.kvm-check.outputs.kvm_available == 'true'
-        uses: actions/cache@v4
-        id: avd-cache
-        with:
-          path: |
-            ~/.android/avd/*
-            ~/.android/adb*
-          key: ${{ runner.os }}-apk-agent-pro-api30-pixel2-avd-v2
-
-      - name: Create AVD and generate clean snapshot for cache
-        if: steps.kvm-check.outputs.kvm_available == 'true' && steps.avd-cache.outputs.cache-hit != 'true'
         uses: reactivecircus/android-emulator-runner@v2
+        timeout-minutes: 35
         with:
           api-level: 30
           target: default
           arch: x86_64
           profile: pixel_2
           avd-name: apk-agent-pro-api30-pixel2
-          force-avd-creation: false
+          force-avd-creation: true
           disable-linux-hw-accel: false
-          emulator-options: -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim
-          disable-animations: false
-          script: echo "ANDROID_AVD_CLEAN_SNAPSHOT_CREATED=true"
-
-      - name: Run cross-app Binder integration test on cached Android emulator
-        if: steps.kvm-check.outputs.kvm_available == 'true'
-        uses: reactivecircus/android-emulator-runner@v2
-        timeout-minutes: 25
-        with:
-          api-level: 30
-          target: default
-          arch: x86_64
-          profile: pixel_2
-          avd-name: apk-agent-pro-api30-pixel2
-          force-avd-creation: false
-          disable-linux-hw-accel: false
-          # Reuse the clean snapshot and discard test mutations at shutdown.
           emulator-options: -no-snapshot-save -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim
           disable-animations: true
           working-directory: source/Apk_agent_pro

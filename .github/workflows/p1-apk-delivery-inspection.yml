@@ -126,7 +126,7 @@ jobs:
                       parsed.longVersionCode else parsed.versionCode.toLong()
                   return SplitApkMember(
                       file.name, file.length(), HashUtils.sha256(file), parsed.packageName.orEmpty(),
-                      version, app.splitName?.takeIf(String::isNotBlank), digests,
+                      version, parsed.splitNames?.singleOrNull()?.takeIf { it.isNotBlank() }, digests,
                       app.minSdkVersion, app.targetSdkVersion
                   )
               }
@@ -209,6 +209,24 @@ jobs:
         with:
           distribution: temurin
           java-version: '21'
+      - name: Create ephemeral CI debug signing key
+        working-directory: source/Apk_agent_pro
+        shell: bash
+        run: |
+          set -euo pipefail
+          if [[ ! -s debug.keystore ]]; then
+            keytool -genkeypair -v \
+              -keystore debug.keystore \
+              -storepass android \
+              -alias androiddebugkey \
+              -keypass android \
+              -keyalg RSA \
+              -keysize 2048 \
+              -validity 10000 \
+              -dname "CN=Android Debug,O=Android,C=US"
+          fi
+          test -s debug.keystore
+          echo "EPHEMERAL_DEBUG_KEY_READY=true"
       - name: Install Android SDK packages
         shell: bash
         run: |

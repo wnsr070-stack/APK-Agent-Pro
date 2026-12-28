@@ -19,6 +19,19 @@ for origin, target in pairs:
 
 coordinator = source_root / "app/src/main/java/com/example/agent/AgentCoordinator.kt"
 source = coordinator.read_text(encoding="utf-8")
+# The canonical archive may already contain the router patch from a previous
+# successful run. Treat that exact postcondition as success rather than trying
+# to replace the removed legacy fake-modification block a second time.
+if ("ConversationalRequestPlanner.rankCandidatePaths" in source and
+        "target discovery only" in source and
+        'val targetRel = "res/values/strings.xml"' not in source and
+        "APK Agent Pro Reviewed" not in source):
+    print("P1_CONVERSATIONAL_ROUTER_ALREADY_APPLIED=true")
+    print("P1_CONVERSATIONAL_INTENT_ROUTER=true")
+    print("P1_NATURAL_LANGUAGE_ACTION_DETECTION=true")
+    print("P1_APK_TARGET_CANDIDATE_DISCOVERY=true")
+    print("P1_HARDCODED_FAKE_MODIFICATION_REMOVED=true")
+    raise SystemExit(0)
 old_operational = '    fun isOperationalRequest(prompt: String): Boolean = actionPattern.containsMatchIn(prompt.trim())'
 new_operational = '''    fun isOperationalRequest(prompt: String): Boolean = actionPattern.containsMatchIn(prompt.trim()) ||
         ConversationalRequestPlanner.classify(prompt).intent != AgentRequestIntent.CONVERSATION'''

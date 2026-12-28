@@ -1,0 +1,270 @@
+name: P1 APK delivery-set inspection
+
+on:
+  push:
+    branches:
+      - work/p0-memory-guest-safety
+    paths:
+      - .github/workflows/p1-apk-delivery-inspection.yml
+
+permissions:
+  contents: write
+
+jobs:
+  inspect-build-test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 35
+    steps:
+      - uses: actions/checkout@v4
+      - name: Validate and extract canonical source archive
+        shell: bash
+        run: |
+          set -euo pipefail
+          python3 .github/scripts/archive_safety.py --archive Apk_agent_pro.zip --sanitize-generated
+          python3 .github/scripts/archive_safety.py --self-test
+          python3 .github/scripts/archive_safety.py --archive Apk_agent_pro.zip --destination source
+          test -f source/Apk_agent_pro/settings.gradle.kts
+      - name: Add split APK set inspection engine and regression tests
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p source/Apk_agent_pro/app/src/main/java/com/example/engine
+          mkdir -p source/Apk_agent_pro/app/src/test/java/com/example/engine
+          cat > source/Apk_agent_pro/app/src/main/java/com/example/engine/SplitApkSetInspector.kt <<'KOTLIN'
+          package com.example.engine
+
+          import android.content.Context
+          import android.content.pm.PackageManager
+          import android.os.Build
+          import com.example.core.HashUtils
+          import java.io.File
+
+          data class SplitApkMember(
+              val fileName: String, val sizeBytes: Long, val sha256: String,
+              val packageName: String, val versionCode: Long, val splitName: String?,
+              val signerSha256: Set<String>, val minSdk: Int, val targetSdk: Int
+          )
+          data class SplitApkSetInspection(
+              val packageName: String?, val versionCode: Long?, val baseApkFileName: String?,
+              val members: List<SplitApkMember>, val errors: List<String>, val warnings: List<String>,
+              val structurallyValid: Boolean, val completeness: String
+          )
+          fun interface SplitApkMetadataReader { fun read(file: File): SplitApkMember? }
+
+          /**
+           * Validates a selected APK set without installing or modifying it.
+           * Structural consistency never proves that every device-specific split is present.
+           */
+          class SplitApkSetInspector(private val reader: SplitApkMetadataReader) {
+              fun inspect(files: List<File>): SplitApkSetInspection {
+                  val errors = mutableListOf<String>()
+                  val warnings = mutableListOf<String>()
+                  if (files.isEmpty()) return SplitApkSetInspection(
+                      null, null, null, emptyList(), listOf("No APK files were selected."),
+                      emptyList(), false, "INVALID"
+                  )
+                  val members = mutableListOf<SplitApkMember>()
+                  files.forEach { file ->
+                      if (!file.isFile || !file.canRead() || !file.name.endsWith(".apk", true)) {
+                          errors += "Unreadable or non-APK input: " + file.name
+                      } else {
+                          val parsed = runCatching { reader.read(file) }.getOrNull()
+                          if (parsed == null) errors += "APK metadata could not be parsed: " + file.name
+                          else members += parsed
+                      }
+                  }
+                  val bases = members.filter { it.splitName.isNullOrBlank() }
+                  if (bases.size != 1) errors += "Expected exactly one base APK; found " + bases.size + "."
+                  val splitNames = members.mapNotNull { it.splitName?.takeIf(String::isNotBlank) }
+                  splitNames.groupingBy { it }.eachCount().filterValues { it > 1 }.keys.forEach {
+                      errors += "Duplicate split name: " + it
+                  }
+                  val packages = members.map { it.packageName }.filter(String::isNotBlank).toSet()
+                  if (packages.size > 1) errors += "Selected APKs belong to different package names."
+                  val versions = members.map { it.versionCode }.toSet()
+                  if (versions.size > 1) errors += "Selected APKs have different version codes."
+                  val signerSets = members.map { it.signerSha256 }.filter { it.isNotEmpty() }.toSet()
+                  if (signerSets.size > 1) errors += "Selected APKs have different signing certificates."
+                  if (members.any { it.signerSha256.isEmpty() }) {
+                      warnings += "Signing certificate metadata is unavailable for one or more members."
+                  }
+                  if (members.isNotEmpty() && bases.size == 1 && errors.isEmpty()) {
+                      warnings += "Device-specific split completeness is not provable from selected archive metadata; installation compatibility remains unverified."
+                  }
+                  val valid = errors.isEmpty() && members.size == files.size && bases.size == 1
+                  return SplitApkSetInspection(
+                      packages.singleOrNull(), versions.singleOrNull(), bases.singleOrNull()?.fileName,
+                      members.sortedWith(compareBy<SplitApkMember> { it.splitName != null }
+                          .thenBy { it.splitName ?: "" }.thenBy { it.fileName }),
+                      errors.distinct(), warnings.distinct(), valid,
+                      if (valid) "STRUCTURALLY_VALID_COMPLETENESS_UNVERIFIED" else "INVALID"
+                  )
+              }
+          }
+
+          /** Reads package/version/split/signing metadata from each APK via PackageManager. */
+          class AndroidSplitApkMetadataReader(private val context: Context) : SplitApkMetadataReader {
+              @Suppress("DEPRECATION")
+              override fun read(file: File): SplitApkMember? {
+                  if (!file.isFile || !file.canRead()) return null
+                  val flags = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P)
+                      PackageManager.GET_SIGNING_CERTIFICATES else PackageManager.GET_SIGNATURES
+                  val info = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                      context.packageManager.getPackageArchiveInfo(
+                          file.absolutePath, PackageManager.PackageInfoFlags.of(flags.toLong())
+                      )
+                  } else context.packageManager.getPackageArchiveInfo(file.absolutePath, flags)
+                  val parsed = info ?: return null
+                  val app = parsed.applicationInfo ?: return null
+                  val signatures = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P)
+                      parsed.signingInfo?.apkContentsSigners else parsed.signatures
+                  val digests = signatures.orEmpty().map {
+                      java.security.MessageDigest.getInstance("SHA-256").digest(it.toByteArray())
+                          .joinToString("") { b -> "%02x".format(b) }
+                  }.toSet()
+                  val version = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P)
+                      parsed.longVersionCode else parsed.versionCode.toLong()
+                  return SplitApkMember(
+                      file.name, file.length(), HashUtils.sha256(file), parsed.packageName.orEmpty(),
+                      version, app.splitName?.takeIf(String::isNotBlank), digests,
+                      app.minSdkVersion, app.targetSdkVersion
+                  )
+              }
+          }
+          KOTLIN
+          cat > source/Apk_agent_pro/app/src/test/java/com/example/engine/SplitApkSetInspectorTest.kt <<'KOTLIN'
+          package com.example.engine
+
+          import org.junit.Assert.*
+          import org.junit.Test
+          import java.io.File
+          import java.nio.file.Files
+
+          class SplitApkSetInspectorTest {
+              private fun member(f: File, split: String? = null, pkg: String = "com.sample.app",
+                  version: Long = 7, signer: Set<String> = setOf("cert-a")) = SplitApkMember(
+                  f.name, f.length(), "hash-" + f.name, pkg, version, split, signer, 23, 35
+              )
+              private fun fixture(reader: (File) -> SplitApkMember?): Pair<File, SplitApkSetInspector> {
+                  val dir = Files.createTempDirectory("split-apk-set").toFile()
+                  listOf("base.apk", "config.apk", "feature.apk", "other.apk", "notes.txt").forEach {
+                      File(dir, it).writeBytes(byteArrayOf(1, 2, 3))
+                  }
+                  return dir to SplitApkSetInspector(SplitApkMetadataReader(reader))
+              }
+              @Test fun acceptsConsistentSetButNeverClaimsCompleteness() {
+                  val (dir, inspector) = fixture { f -> when (f.name) {
+                      "base.apk" -> member(f)
+                      "config.apk" -> member(f, "config.arm64_v8a")
+                      "feature.apk" -> member(f, "feature_chat")
+                      else -> null
+                  } }
+                  try {
+                      val r = inspector.inspect(listOf(File(dir,"base.apk"), File(dir,"config.apk"), File(dir,"feature.apk")))
+                      assertTrue(r.structurallyValid)
+                      assertEquals("com.sample.app", r.packageName)
+                      assertEquals("base.apk", r.baseApkFileName)
+                      assertEquals(2, r.members.count { it.splitName != null })
+                      assertEquals("STRUCTURALLY_VALID_COMPLETENESS_UNVERIFIED", r.completeness)
+                      assertTrue(r.warnings.any { it.contains("completeness") })
+                  } finally { dir.deleteRecursively() }
+              }
+              @Test fun rejectsMissingBaseDuplicateSplitAndMixedPackageVersionOrSigner() {
+                  val (dir, inspector) = fixture { f -> when (f.name) {
+                      "base.apk" -> member(f)
+                      "config.apk" -> member(f, "config.arm64")
+                      "feature.apk" -> member(f, "config.arm64")
+                      "other.apk" -> member(f, "feature_other", "com.other", 8, setOf("cert-b"))
+                      else -> null
+                  } }
+                  try {
+                      val noBase = inspector.inspect(listOf(File(dir,"config.apk")))
+                      assertFalse(noBase.structurallyValid)
+                      assertTrue(noBase.errors.any { it.contains("base APK") })
+                      val dup = inspector.inspect(listOf(File(dir,"base.apk"), File(dir,"config.apk"), File(dir,"feature.apk")))
+                      assertFalse(dup.structurallyValid)
+                      assertTrue(dup.errors.any { it.contains("Duplicate split") })
+                      val mixed = inspector.inspect(listOf(File(dir,"base.apk"), File(dir,"other.apk")))
+                      assertFalse(mixed.structurallyValid)
+                      assertTrue(mixed.errors.any { it.contains("different package") })
+                      assertTrue(mixed.errors.any { it.contains("different version") })
+                      assertTrue(mixed.errors.any { it.contains("different signing") })
+                  } finally { dir.deleteRecursively() }
+              }
+              @Test fun rejectsNonApkUnparseableAndEmptyInputs() {
+                  val (dir, inspector) = fixture { f -> if (f.name == "base.apk") member(f) else null }
+                  try {
+                      val r = inspector.inspect(listOf(File(dir,"base.apk"), File(dir,"notes.txt"), File(dir,"feature.apk")))
+                      assertFalse(r.structurallyValid)
+                      assertTrue(r.errors.any { it.contains("non-APK") })
+                      assertTrue(r.errors.any { it.contains("could not be parsed") })
+                      assertFalse(inspector.inspect(emptyList()).structurallyValid)
+                  } finally { dir.deleteRecursively() }
+              }
+          }
+          KOTLIN
+          test -s source/Apk_agent_pro/app/src/main/java/com/example/engine/SplitApkSetInspector.kt
+          test -s source/Apk_agent_pro/app/src/test/java/com/example/engine/SplitApkSetInspectorTest.kt
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+      - uses: android-actions/setup-android@v3
+      - name: Install Android SDK packages
+        shell: bash
+        run: |
+          set -euo pipefail
+          yes | sdkmanager --licenses >/dev/null
+          sdkmanager "platforms;android-37" "build-tools;35.0.0" "platform-tools"
+      - name: Build apps and run unit tests
+        working-directory: source/Apk_agent_pro
+        env:
+          JAVA_TOOL_OPTIONS: -Drobolectric.dependency.repo.url=https://maven-central.storage-download.googleapis.com/maven2
+        run: |
+          set -euo pipefail
+          chmod +x gradlew
+          ./gradlew --no-daemon --no-configuration-cache :app:assembleDebug :memorytesttarget:assembleDebug :app:testDebugUnitTest
+          test -s app/build/outputs/apk/debug/app-debug.apk
+          test -s memorytesttarget/build/outputs/apk/debug/memorytesttarget-debug.apk
+          echo "P1_SPLIT_APK_SET_BUILD_PASS=true"
+      - name: Persist verified P1 source into canonical archive
+        shell: bash
+        run: |
+          set -euo pipefail
+          python3 - <<'PY'
+          import os, pathlib, zipfile
+          source = pathlib.Path("source/Apk_agent_pro")
+          archive = pathlib.Path("Apk_agent_pro.zip")
+          temporary = archive.with_suffix(".zip.tmp")
+          generated_dirs = {"build", ".gradle", ".kotlin", ".git", ".idea", ".cxx", ".externalNativeBuild", "captures"}
+          generated_files = {"debug.keystore", "local.properties"}
+          files = sorted(p for p in source.rglob("*") if p.is_file()
+                         and not any(part in generated_dirs for part in p.relative_to(source).parts)
+                         and p.name not in generated_files)
+          with zipfile.ZipFile(temporary, "w", zipfile.ZIP_DEFLATED, compresslevel=6) as out:
+              for file in files:
+                  out.write(file, file.relative_to(source.parent).as_posix())
+          with zipfile.ZipFile(temporary) as check:
+              if check.testzip() or "Apk_agent_pro/settings.gradle.kts" not in check.namelist():
+                  raise SystemExit("P1_CANONICAL_ARCHIVE_VALIDATION_FAILED")
+          os.replace(temporary, archive)
+          print("P1_CANONICAL_SOURCE_FILES=" + str(len(files)))
+          PY
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add Apk_agent_pro.zip
+          if ! git diff --cached --quiet; then
+            git commit -m "chore: persist split APK inspection engine"
+            git push origin HEAD:work/p0-memory-guest-safety
+          fi
+      - name: Upload APK builds and unit-test reports
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: p1-split-apk-inspection-results
+          path: |
+            source/Apk_agent_pro/app/build/outputs/apk/debug/*.apk
+            source/Apk_agent_pro/memorytesttarget/build/outputs/apk/debug/*.apk
+            source/Apk_agent_pro/app/build/reports/tests/testDebugUnitTest/
+          if-no-files-found: warn
+          retention-days: 7

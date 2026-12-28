@@ -27,7 +27,7 @@ if source.count(old_operational) != 1:
 source = source.replace(old_operational, new_operational, 1)
 
 start_intent = source.find("        val lower = userPrompt.lowercase()")
-end_intent = source.find("\\n\\n        if (!AgentRequestRouter.isOperationalRequest", start_intent)
+end_intent = source.find("\n\n        if (!AgentRequestRouter.isOperationalRequest", start_intent)
 if start_intent < 0 or end_intent <= start_intent:
     raise SystemExit("P1_CONVERSATIONAL_ROUTER_INTENT_ANCHOR_MISMATCH")
 new_intent = """        val lower = userPrompt.lowercase()
@@ -42,8 +42,8 @@ new_intent = """        val lower = userPrompt.lowercase()
         val wantsTools = lower.contains("tool") || lower.contains("أداة") || lower.contains("أدوات") || lower.contains("repo") || lower.contains("مستودع")"""
 source = source[:start_intent] + new_intent + source[end_intent:]
 
-start_anchor = '            if (wantsModify) {\\n                val targetRel = "res/values/strings.xml"'
-end_anchor = '            } else {\\n                skipped.add("Code modification not requested (read-only analysis)")'
+start_anchor = '            if (wantsModify) {\n                val targetRel = "res/values/strings.xml"'
+end_anchor = '            } else {\n                skipped.add("Code modification not requested (read-only analysis)")'
 start = source.find(start_anchor)
 end = source.find(end_anchor, start)
 if start < 0 or end <= start:

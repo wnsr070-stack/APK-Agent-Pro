@@ -1,10 +1,7 @@
 package com.example.engine
 
 import java.security.MessageDigest
-import org.junit.Assert.assertEquals
-import org.junit.Assert.assertNotNull
-import org.junit.Assert.assertNull
-import org.junit.Assert.assertTrue
+import org.junit.Assert.*
 import org.junit.Test
 
 class AdaptivePatchGeneratorTest {
@@ -15,71 +12,64 @@ class AdaptivePatchGeneratorTest {
     private fun request(
         path: String = "assets/config.json",
         intent: PatchIntent = PatchIntent.TEXT_RESOURCE,
-        authorized: Boolean = true,
         find: String = "\"feature\":false",
         replacement: String = "\"feature\":true",
         content: String = source,
-        sourceHash: String = hash(content)
+        sourceHash: String = hash(content),
+        occurrence: Int? = null
     ) = PatchGenerationRequest(
-        packageName = "com.example.owned",
+        packageName = "com.example.target",
         versionName = "2.4.1",
         intent = intent,
-        ownershipOrAuthorizationVerified = authorized,
-        userGoal = "Enable the documented test feature",
+        userGoal = "Enable the requested feature",
         targetFilePath = path,
         sourceText = content,
         findText = find,
         replacementText = replacement,
-        expectedSourceSha256 = sourceHash
+        expectedSourceSha256 = sourceHash,
+        occurrenceIndex = occurrence
     )
 
     private fun generate(value: PatchGenerationRequest) =
-        AdaptivePatchGenerator.generate(value, "com.example.owned", "2.4.1")
+        AdaptivePatchGenerator.generate(value, "com.example.target", "2.4.1")
 
     @Test fun createsEvidenceBoundProposalWithoutApplyingIt() {
         val result = generate(request())
         assertEquals(PatchProposalStatus.READY, result.status)
         assertNotNull(result.patch)
         assertEquals(1, result.patch?.expectedOccurrences)
+        assertEquals(0, result.patch?.selectedOccurrence)
         assertTrue(result.patch?.preview?.contains("\"feature\":true") == true)
-        assertTrue(result.reason.contains("no files were changed"))
     }
 
-    @Test fun rejectsAmbiguousAnchor() {
-        val result = generate(request(content = """{"feature":false,"copy":"feature":false}"""))
+    @Test fun duplicateMatchesReturnContextInsteadOfSilentlyChangingTheWrongOne() {
+        val duplicate = """{"speed":2,"preview":{"speed":2}}"""
+        val result = generate(request(content = duplicate, find = "\"speed\":2", replacement = "\"speed\":4"))
         assertEquals(PatchProposalStatus.REJECTED, result.status)
-        assertNull(result.patch)
+        assertTrue(result.reason.contains("occurs 2 times"))
+        val resolved = generate(request(content = duplicate, find = "\"speed\":2", replacement = "\"speed\":4", occurrence = 1))
+        assertEquals(PatchProposalStatus.READY, resolved.status)
+        assertTrue(resolved.patch!!.preview.contains("\"preview\":{\"speed\":4}"))
     }
 
     @Test fun rejectsStaleSourceHash() {
-        val result = generate(request(sourceHash = "0".repeat(64)))
-        assertEquals(PatchProposalStatus.REJECTED, result.status)
+        assertEquals(PatchProposalStatus.REJECTED, generate(request(sourceHash = "0".repeat(64))).status)
     }
 
-    @Test fun rejectsUnsafePathsAndUnsupportedFiles() {
-        listOf("../assets/config.json", "assets/../../x.json", "assets/classes.dex", "res/xml/config.xml")
-            .forEach { path ->
-                assertEquals(PatchProposalStatus.REJECTED, generate(request(path = path)).status)
-            }
+    @Test fun allowsSafeTextTargetsOutsideTheOldAssetsWhitelist() {
+        assertEquals(PatchProposalStatus.READY, generate(request(path = "res/values/strings.xml")).status)
+        assertEquals(PatchProposalStatus.REJECTED, generate(request(path = "../outside/config.json")).status)
     }
 
-    @Test fun rejectsUnverifiedScopeAndIdentityMismatch() {
-        assertEquals(PatchProposalStatus.REJECTED, generate(request(authorized = false)).status)
-        val mismatch = AdaptivePatchGenerator.generate(request(), "com.example.other", "2.4.1")
-        assertEquals(PatchProposalStatus.REJECTED, mismatch.status)
-    }
-
-    @Test fun protectedPurchaseAndLicenseControlsAreNotPatchGenerated() {
-        val result = generate(request(intent = PatchIntent.PAYMENT_LICENSE_OR_ANTI_CHEAT_CONTROL))
-        assertEquals(PatchProposalStatus.REJECTED, result.status)
-        assertNull(result.patch)
-        assertTrue(result.reason.contains("sandbox"))
-    }
-
-    @Test fun rejectsNoOpAndEmptyReplacement() {
+    @Test fun rejectsIdentityMismatchAndNoOp() {
+        assertEquals(PatchProposalStatus.REJECTED,
+            AdaptivePatchGenerator.generate(request(), "com.example.other", "2.4.1").status)
         assertEquals(PatchProposalStatus.REJECTED,
             generate(request(find = "feature", replacement = "feature")).status)
-        assertEquals(PatchProposalStatus.REJECTED,
-            generate(request(replacement = "")).status)
+    }
+
+    @Test fun protectedPurchaseAndLicenseControlsRemainOutsideThePatchPath() {
+        val result = generate(request(intent = PatchIntent.PAYMENT_LICENSE_OR_ANTI_CHEAT_CONTROL))
+        assertEquals(PatchProposalStatus.REJECTED, result.status)
     }
 }

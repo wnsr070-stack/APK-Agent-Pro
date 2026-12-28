@@ -8,13 +8,14 @@ data class PatchGenerationRequest(
     val packageName: String,
     val versionName: String,
     val intent: PatchIntent,
-    val ownershipOrAuthorizationVerified: Boolean,
     val userGoal: String,
     val targetFilePath: String,
     val sourceText: String,
     val findText: String,
     val replacementText: String,
-    val expectedSourceSha256: String
+    val expectedSourceSha256: String,
+    /** Zero-based occurrence, supplied only after context analysis resolves duplicates. */
+    val occurrenceIndex: Int? = null
 )
 
 data class GeneratedPatchSpec(
@@ -24,6 +25,7 @@ data class GeneratedPatchSpec(
     val findText: String,
     val replacementText: String,
     val expectedOccurrences: Int,
+    val selectedOccurrence: Int,
     val sourceSha256: String,
     val preview: String
 )
@@ -36,13 +38,10 @@ data class PatchGenerationResult(
 )
 
 /**
- * Evidence-first generator for reversible, plain-text resource/config patches.
- * It proposes a patch only; applying, rebuilding, signing and runtime verification
- * remain separate explicit operations.
+ * Evidence-bound text patch proposal tool. It is one execution tool in the
+ * larger adaptive workflow, not a claim that DEX/binary tools are implemented.
  */
 object AdaptivePatchGenerator {
-    private val allowedExtensions = setOf("json", "txt", "cfg", "ini", "properties")
-
     fun generate(
         request: PatchGenerationRequest,
         expectedPackageName: String,
@@ -51,57 +50,61 @@ object AdaptivePatchGenerator {
         fun reject(reason: String, plan: PatchStrategyPlan? = null) =
             PatchGenerationResult(PatchProposalStatus.REJECTED, plan, null, reason)
 
-        if (request.userGoal.isBlank()) return reject("A clear requested change is required.")
-        if (request.findText.isEmpty()) return reject("The exact source anchor cannot be empty.")
-        if (request.replacementText.isEmpty()) return reject("The replacement text cannot be empty.")
+        if (request.userGoal.isBlank()) return reject("A clear requested outcome is required.")
+        if (request.findText.isEmpty()) return reject("The source expression to change cannot be empty.")
+        if (request.replacementText.isEmpty()) return reject("The replacement cannot be empty.")
         if (request.findText == request.replacementText) return reject("The proposed change is a no-op.")
-        if (!request.ownershipOrAuthorizationVerified) return reject("Owned or authorized test scope is required.")
+
+        val path = request.targetFilePath.replace('\\', '/')
+        val segments = path.split('/')
+        if (path.isBlank() || path.startsWith('/') || path.contains(':') ||
+            path.indexOf(0.toChar()) >= 0 || segments.any { it.isBlank() || it == "." || it == ".." }) {
+            return reject("Unsafe target path rejected.")
+        }
 
         val plan = AdaptivePatchStrategySelector.select(
             PatchTargetFacts(
                 packageName = request.packageName,
                 versionName = request.versionName,
                 intent = request.intent,
-                ownershipOrAuthorizationVerified = request.ownershipOrAuthorizationVerified,
-                exactTextTargetAvailable = request.sourceText.isNotEmpty(),
-                textAnchorIsUnique = request.sourceText.split(request.findText).size - 1 == 1
+                exactTextTargetAvailable = request.sourceText.isNotEmpty()
             ),
             expectedPackageName,
             expectedVersionName
         )
-        if (!plan.compatible || plan.strategy != PatchStrategy.EXACT_TEXT) {
-            return reject(plan.reason, plan)
-        }
-
-        val path = request.targetFilePath.replace('\\', '/')
-        val segments = path.split('/')
-        val extension = path.substringAfterLast('.', "").lowercase()
-        val allowedLocation = path.startsWith("assets/") || path.startsWith("res/raw/")
-        if (path.isBlank() || path.startsWith("/") || path.contains(':') ||
-            path.indexOf(0.toChar()) >= 0 || segments.any { it.isBlank() || it == "." || it == ".." } ||
-            !allowedLocation || extension !in allowedExtensions) {
-            return reject("Target must be a safe plain-text file under assets/ or res/raw/ with a supported extension.", plan)
-        }
+        if (!plan.compatible || plan.strategy != PatchStrategy.EXACT_TEXT) return reject(plan.reason, plan)
 
         val actualHash = sha256(request.sourceText)
         if (!request.expectedSourceSha256.matches(Regex("(?i)[0-9a-f]{64}")) ||
             !actualHash.equals(request.expectedSourceSha256, ignoreCase = true)) {
-            return reject("Source hash is missing or stale; re-read the exact target before generating a patch.", plan)
+            return reject("Source hash is missing or stale; re-read the exact target before applying.", plan)
         }
 
-        val occurrences = countOccurrences(request.sourceText, request.findText)
-        if (occurrences != 1) {
-            return reject("The exact anchor must occur once; found $occurrences occurrences.", plan)
+        val locations = occurrences(request.sourceText, request.findText)
+        if (locations.isEmpty()) return reject("The requested source expression was not found in the inspected file.", plan)
+        val selected = request.occurrenceIndex
+        if (locations.size > 1 && selected == null) {
+            val contexts = locations.take(8).mapIndexed { index, offset ->
+                val start = (offset - 70).coerceAtLeast(0)
+                val end = (offset + request.findText.length + 70).coerceAtMost(request.sourceText.length)
+                "match#$index: " + request.sourceText.substring(start, end).replace("\n", " ")
+            }
+            return reject("The expression occurs ${locations.size} times. Inspect the surrounding code and resolve the intended occurrence before changing anything. " + contexts.joinToString(" | "), plan)
         }
+        val occurrence = selected ?: 0
+        if (occurrence !in locations.indices) return reject("Selected occurrence is outside the available match range.", plan)
 
-        val preview = request.sourceText.replaceFirst(request.findText, request.replacementText)
+        val offset = locations[occurrence]
+        val preview = request.sourceText.substring(0, offset) + request.replacementText +
+            request.sourceText.substring(offset + request.findText.length)
         val patch = GeneratedPatchSpec(
             packageName = request.packageName,
             versionName = request.versionName,
             targetFilePath = path,
             findText = request.findText,
             replacementText = request.replacementText,
-            expectedOccurrences = 1,
+            expectedOccurrences = locations.size,
+            selectedOccurrence = occurrence,
             sourceSha256 = actualHash,
             preview = preview
         )
@@ -109,17 +112,17 @@ object AdaptivePatchGenerator {
             PatchProposalStatus.READY,
             plan,
             patch,
-            "Target-specific patch proposal generated. Review the preview; no files were changed."
+            "A context-checked text patch proposal is ready. Preview generated; no files were changed."
         )
     }
 
-    private fun countOccurrences(source: String, needle: String): Int {
-        var count = 0
+    private fun occurrences(source: String, needle: String): List<Int> {
+        val result = mutableListOf<Int>()
         var from = 0
         while (true) {
             val index = source.indexOf(needle, from)
-            if (index < 0) return count
-            count++
+            if (index < 0) return result
+            result += index
             from = index + needle.length
         }
     }

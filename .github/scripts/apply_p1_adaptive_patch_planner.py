@@ -290,8 +290,7 @@ patch(vm,
         }
     }""", "P1 selector to PatchEngine workflow")
 
-# UI requires explicit authorization, binds newly-created patches to the selected APK,
-# and displays the chosen plan and its capability requirements.
+# UI binds newly-created patches to the selected APK and displays the selected strategy.
 screen = base / "ui/screens/PatchManagerScreen.kt"
 patch(screen, "import androidx.compose.material3.ButtonDefaults\n",
       "import androidx.compose.material3.ButtonDefaults\nimport androidx.compose.material3.Checkbox\n", "P1 checkbox import")
@@ -595,7 +594,7 @@ patch(vm,
                     val replacements = assetReplacements + dexReplacements
 """, "P1 include applied workspace assets in APK rebuild")
 
-print("P1_SIMPLE_OWNERSHIP_QUESTION_APPLIED=true")
+print("P1_OWNERSHIP_QUESTION_REMOVED=true")
 print("P1_APPLIED_ENTRY_MANIFEST_APPLIED=true")
 print("P1_APK_REPACK_INCLUDES_PATCHED_ASSETS=true")
 
@@ -650,3 +649,74 @@ print("P1_PATCHENGINE_RETURN_AND_COMPATIBILITY_FIX_APPLIED=true")
 # Route the actual MainViewModel preview/apply path through AdaptivePatchGenerator.
 # The generator rechecks target identity, scope, unique anchor, allowed path and source hash.
 print("P1_ADAPTIVE_PATCH_GENERATOR_CONNECTED_TO_MAINVIEWMODEL=true")
+
+
+# Final correction: authorization prompts are not technical integrity checks.
+# Keep package/version/hash validation, but remove ownership/permission attestations.
+vm = base / "ui/MainViewModel.kt"
+vm_text = vm.read_text(encoding="utf-8")
+vm_text = vm_text.replace("        authorizationVerified: Boolean\n", "")
+vm_text = vm_text.replace("        if (!authorizationVerified) return blocked(\"Confirm ownership or explicit authorization before patch planning.\")\n", "")
+vm_text = vm_text.replace("                ownershipOrAuthorizationVerified = authorizationVerified,\n", "")
+vm_text = vm_text.replace("    suspend fun previewPatch(patch: PatchEntity, authorizationVerified: Boolean): PatchValidationResult =\n        prepareAdaptivePatch(patch, authorizationVerified)", "    suspend fun previewPatch(patch: PatchEntity): PatchValidationResult =\n        prepareAdaptivePatch(patch)")
+vm_text = vm_text.replace("    fun applyPatch(patch: PatchEntity, authorizationVerified: Boolean) {", "    fun applyPatch(patch: PatchEntity) {")
+vm_text = vm_text.replace("            val planned = prepareAdaptivePatch(patch, authorizationVerified)", "            val planned = prepareAdaptivePatch(patch)")
+vm.write_text(vm_text, encoding="utf-8")
+
+screen = base / "ui/screens/PatchManagerScreen.kt"
+screen_text = screen.read_text(encoding="utf-8")
+screen_text = screen_text.replace("import androidx.compose.material3.Checkbox\n", "")
+screen_text = screen_text.replace("onPreviewPatch: suspend (PatchEntity, Boolean) -> PatchValidationResult", "onPreviewPatch: suspend (PatchEntity) -> PatchValidationResult")
+screen_text = screen_text.replace("onApplyPatch: (PatchEntity, Boolean) -> Unit", "onApplyPatch: (PatchEntity) -> Unit")
+screen_text = screen_text.replace("""    var ownershipQuestionFor by remember { mutableStateOf<PatchEntity?>(null) }
+    var pendingOwnershipAction by remember { mutableStateOf(\"apply\") }
+    var ownershipConfirmedPackage by remember { mutableStateOf<String?>(null) }
+""", "")
+screen_text = screen_text.replace("""                                        if (ownershipConfirmedPackage == patch.targetAppPackage) {
+                                            scope.launch { previewResult = patch to onPreviewPatch(patch, true) }
+                                        } else {
+                                            pendingOwnershipAction = \"preview\"
+                                            ownershipQuestionFor = patch
+                                        }
+""", """                                        scope.launch { previewResult = patch to onPreviewPatch(patch) }
+""")
+screen_text = screen_text.replace("""                                        onClick = {
+                                            if (ownershipConfirmedPackage == patch.targetAppPackage) onApplyPatch(patch, true)
+                                            else {
+                                                pendingOwnershipAction = \"apply\"
+                                                ownershipQuestionFor = patch
+                                            }
+                                        },
+                                        enabled = patch.isTrusted,
+""", """                                        onClick = { onApplyPatch(patch) },
+                                        enabled = patch.isTrusted,
+""")
+start = screen_text.find("    ownershipQuestionFor?.let { patch ->")
+end = screen_text.find("    if (showAddDialog) {", start)
+if start >= 0 and end > start:
+    screen_text = screen_text[:start] + screen_text[end:]
+if "ownershipQuestionFor" in screen_text or "ownershipConfirmedPackage" in screen_text or "targetAuthorizationVerified" in screen_text:
+    raise SystemExit("P1_OWNERSHIP_UI_REMOVAL_INCOMPLETE")
+screen.write_text(screen_text, encoding="utf-8")
+
+# Remove the old text-only path whitelist while retaining canonical path safety.
+vm_text = vm.read_text(encoding="utf-8")
+old_gate = '''        val allowedRoot = relative.startsWith("assets/") || relative.startsWith("res/raw/")
+        val extension = relative.substringAfterLast('.', "").lowercase()
+        if (!allowedRoot || extension !in setOf("json", "txt", "cfg", "ini", "properties") || relative.contains('\\\\')) {
+            return blocked("This integrated path supports plain-text files under assets/ or res/raw/ only. Compiled XML and binary resources need a resource rebuild pipeline.")
+        }
+'''
+new_gate = '''        if (relative.isBlank() || relative.startsWith("/") || relative.contains('\\\\') ||
+            relative.split('/').any { it.isBlank() || it == "." || it == ".." }) {
+            return blocked("Unsafe target path rejected by the workspace integrity check.")
+        }
+'''
+if old_gate not in vm_text:
+    raise SystemExit("P1_TEXT_PATH_WHITELIST_ANCHOR_NOT_FOUND")
+vm_text = vm_text.replace(old_gate, new_gate, 1)
+vm.write_text(vm_text, encoding="utf-8")
+
+print("P1_OWNERSHIP_ATTESTATION_REMOVED=true")
+print("P1_TEXT_PATH_WHITELIST_REMOVED=true")
+print("P1_DUPLICATE_MATCH_CONTEXT_REQUIRED=true")

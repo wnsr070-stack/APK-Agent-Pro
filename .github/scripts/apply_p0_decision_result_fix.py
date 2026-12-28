@@ -11,7 +11,9 @@ marker = "P0_DECISION_ACCEPTED_RESULT"
 if marker in content:
     print("P0_DECISION_RESULT_FIX_ALREADY_APPLIED=true")
     raise SystemExit(0)
-match = re.search(r"(?m)^\\s*fun\\s+decide\\s*\\([^)]*\\)\\s*:\\s*Boolean\\s*\\{", content)
+
+pattern = r"(?m)^\s*fun\s+decide\s*\([^)]*\)\s*:\s*Boolean\s*\{"
+match = re.search(pattern, content)
 if not match:
     raise SystemExit("P0_DECISION_METHOD_NOT_FOUND")
 start = match.start()
@@ -32,11 +34,12 @@ method = content[start:end]
 if method.count("return approved") != 1:
     raise SystemExit("P0_DECISION_EXPECTED_SINGLE_APPROVED_RETURN, found=" + str(method.count("return approved")))
 method = method.replace("return approved", "return true", 1)
-method = method.rstrip() + "\\n        // " + marker + ": true means the decision was durably accepted, not that it approved the update.\\n    "
+method = method.rstrip() + "\n        // " + marker + ": true means the decision was durably accepted, not that it approved the update.\n    "
 content = content[:start] + method + content[end:]
 source.write_text(content, encoding="utf-8")
+
 updated = source.read_text(encoding="utf-8")
-verify = re.search(r"(?m)^\\s*fun\\s+decide\\s*\\([^)]*\\)\\s*:\\s*Boolean\\s*\\{", updated)
+verify = re.search(pattern, updated)
 if not verify:
     raise SystemExit("P0_DECISION_POSTCHECK_METHOD_MISSING")
 body_start = updated.find("{", verify.start())

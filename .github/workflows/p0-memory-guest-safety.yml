@@ -27,6 +27,7 @@ on:
       - .github/patches/p0-approval-isolation.patch.gz
       - .github/scripts/apply_p1_adaptive_patch_planner.py
       - .github/scripts/apply_p1_adaptive_patch_followup.py
+      - .github/scripts/apply_p1_conversational_router.py
       - .github/scripts/apply_p1_execution_pipeline.py
       - patch-planner/**
       - .github/scripts/archive_safety.py

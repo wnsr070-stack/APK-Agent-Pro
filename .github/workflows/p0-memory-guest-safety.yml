@@ -26,6 +26,7 @@ on:
       - .github/patches/p0-robolectric-test-fix.patch.gz
       - .github/patches/p0-approval-isolation.patch.gz
       - .github/scripts/apply_p1_adaptive_patch_planner.py
+      - .github/scripts/apply_p1_adaptive_patch_followup.py
       - patch-planner/**
       - .github/scripts/archive_safety.py
 
@@ -96,6 +97,7 @@ jobs:
           # marker gate; the gate intentionally skips already-persisted P0 patches.
           python3 .github/scripts/apply_p1_memory_target_hardening.py "$project"
           python3 .github/scripts/apply_p0_approval_isolation.py "$project"
+          python3 .github/scripts/apply_p1_adaptive_patch_followup.py "$project"
 
       - name: Enforce exclusive P0 workflow session ownership
         shell: bash

@@ -97,19 +97,19 @@ replace_once(coordinator,
 """,
     "exclusive workflow acquisition before coordinator state mutation")
 replace_once(coordinator,
-    """        } catch (e: Exception) {
+    r"""        } catch (e: Exception) {
             errors.add(e.localizedMessage ?: "Unknown error")
             _state.update { it.copy(runState = TaskRunState.FAILED, activeAgent = null) }
-            log(AgentRole.COORDINATOR, "Error: \${e.localizedMessage}", isError = true)
+            log(AgentRole.COORDINATOR, "Error: ${e.localizedMessage}", isError = true)
         }
     }
 
     private fun appendMessage(msg: AgentMessage) {
 """,
-    """        } catch (e: Exception) {
+    r"""        } catch (e: Exception) {
             errors.add(e.localizedMessage ?: "Unknown error")
             _state.update { it.copy(runState = TaskRunState.FAILED, activeAgent = null) }
-            log(AgentRole.COORDINATOR, "Error: \${e.localizedMessage}", isError = true)
+            log(AgentRole.COORDINATOR, "Error: ${e.localizedMessage}", isError = true)
         } finally {
             approvalSignal?.complete("" to false)
             approvalSignal = null

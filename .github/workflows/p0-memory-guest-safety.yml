@@ -107,6 +107,7 @@ jobs:
         run: |
           set -euo pipefail
           python3 .github/scripts/apply_p0_decision_result_fix.py source/Apk_agent_pro
+          echo "P0_DECISION_RESULT_FIX_VERSION=2"
 
       - name: Upload extracted source snapshot for P0 review
         if: always()

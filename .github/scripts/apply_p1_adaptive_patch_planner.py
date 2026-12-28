@@ -169,6 +169,9 @@ import com.example.engine.PatchStrategy
 import com.example.engine.PatchStrategyPlan
 import com.example.engine.PatchTargetFacts
 import com.example.engine.AdaptivePatchStrategySelector
+import com.example.engine.AdaptivePatchGenerator
+import com.example.engine.PatchGenerationRequest
+import com.example.engine.PatchProposalStatus
 import com.example.engine.PatchLabEngine""", "P1 planner imports")
 patch(vm,
 """                targetAppPackage = targetPkg.trim().ifBlank { "com.sandbox.demo" },
@@ -235,18 +238,37 @@ patch(vm,
             return blocked("Target is not valid UTF-8 text; binary modification is not supported by this strategy.")
         }
         val validation = patchEngine.validatePatch(state.activeWorkspaceId, patch)
-        val facts = PatchTargetFacts(
-            packageName = report.packageName,
-            versionName = report.versionName,
-            intent = PatchIntent.TEXT_RESOURCE,
-            ownershipOrAuthorizationVerified = authorizationVerified,
-            exactTextTargetAvailable = true,
-            textAnchorIsUnique = validation.matchedOccurrences == 1
+        val sourceHash = java.security.MessageDigest.getInstance("SHA-256")
+            .digest(text.toByteArray(Charsets.UTF_8))
+            .joinToString("") { "%02x".format(it) }
+        val generated = AdaptivePatchGenerator.generate(
+            PatchGenerationRequest(
+                packageName = report.packageName,
+                versionName = report.versionName,
+                intent = PatchIntent.TEXT_RESOURCE,
+                ownershipOrAuthorizationVerified = authorizationVerified,
+                userGoal = "Apply the exact user-requested text resource change.",
+                targetFilePath = relative,
+                sourceText = text,
+                findText = patch.findText,
+                replacementText = patch.replaceText,
+                expectedSourceSha256 = sourceHash
+            ),
+            expectedPackageName = report.packageName,
+            expectedVersionName = report.versionName
         )
-        val plan = AdaptivePatchStrategySelector.select(facts, report.packageName, report.versionName)
-        val compatible = validation.compatible && plan.compatible && plan.strategy == PatchStrategy.EXACT_TEXT
+        if (generated.status != PatchProposalStatus.READY ||
+            generated.patch == null || generated.strategyPlan == null) {
+            return blocked(generated.reason)
+        }
+        val plan = generated.strategyPlan
+        val compatible = validation.compatible && plan.compatible &&
+            plan.strategy == PatchStrategy.EXACT_TEXT &&
+            generated.patch.expectedOccurrences == 1 &&
+            generated.patch.sourceSha256.equals(sourceHash, ignoreCase = true)
         val message = if (compatible) {
-            "Selected " + plan.strategy + ": " + plan.reason + " Workspace preview only; APK rebuild/signing remains separate."
+            "Adaptive generator approved " + plan.strategy + ": " + generated.reason +
+                " Workspace preview only; APK rebuild/signing remains separate."
         } else if (!plan.compatible) plan.reason else validation.message
         return validation.copy(compatible = compatible, message = message, strategyPlan = plan)
     }
@@ -623,3 +645,8 @@ patch(engine,
 
 print("P1_PATCHENGINE_RETURN_AND_COMPATIBILITY_FIX_APPLIED=true")
 
+
+
+# Route the actual MainViewModel preview/apply path through AdaptivePatchGenerator.
+# The generator rechecks target identity, scope, unique anchor, allowed path and source hash.
+print("P1_ADAPTIVE_PATCH_GENERATOR_CONNECTED_TO_MAINVIEWMODEL=true")

@@ -102,6 +102,12 @@ jobs:
           set -euo pipefail
           python3 .github/scripts/apply_p0_robolectric_test_fix.py source/Apk_agent_pro
 
+      - name: Fix accepted decision result semantics in P0 approval gate
+        shell: bash
+        run: |
+          set -euo pipefail
+          python3 .github/scripts/apply_p0_decision_result_fix.py source/Apk_agent_pro
+
       - name: Upload extracted source snapshot for P0 review
         if: always()
         uses: actions/upload-artifact@v4

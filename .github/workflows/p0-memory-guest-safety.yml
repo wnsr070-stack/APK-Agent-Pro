@@ -21,6 +21,7 @@ on:
       - .github/scripts/apply_p1_memory_target_vm.py
       - .github/scripts/apply_p1_memory_target_hardening.py
       - .github/scripts/apply_p0_approval_isolation.py
+      - .github/scripts/apply_p0_session_isolation.py
       - .github/scripts/apply_p0_robolectric_test_fix.py
       - .github/patches/p0-robolectric-test-fix.patch.gz
       - .github/patches/p0-approval-isolation.patch.gz
@@ -95,6 +96,12 @@ jobs:
           # marker gate; the gate intentionally skips already-persisted P0 patches.
           python3 .github/scripts/apply_p1_memory_target_hardening.py "$project"
           python3 .github/scripts/apply_p0_approval_isolation.py "$project"
+
+      - name: Enforce exclusive P0 workflow session ownership
+        shell: bash
+        run: |
+          set -euo pipefail
+          python3 .github/scripts/apply_p0_session_isolation.py source/Apk_agent_pro
 
       - name: Apply Robolectric runner to P0 approval control-plane tests
         shell: bash

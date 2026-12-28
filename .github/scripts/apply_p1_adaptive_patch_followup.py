@@ -211,3 +211,11 @@ assert "ownershipQuestionFor" not in checks["P1_OWNERSHIP_PROMPT_REMOVED"]
 assert "res/raw/" not in checks["P1_ARCHIVE_PATH_SCOPE_EXPANDED"]
 for marker in checks:
     print(marker + "=true")
+
+
+# Run the natural-language request router after the adaptive patch follow-up.
+router_script = repo / ".github/scripts/apply_p1_conversational_router.py"
+if not router_script.is_file():
+    raise SystemExit("P1_CONVERSATIONAL_ROUTER_SCRIPT_MISSING")
+exec(compile(router_script.read_text(encoding="utf-8"), str(router_script), "exec"),
+     {"__file__": str(router_script), "__name__": "__main__"})

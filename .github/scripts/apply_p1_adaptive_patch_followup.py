@@ -183,16 +183,17 @@ screen.write_text(screen_text, encoding="utf-8")
 # text patching to only assets/ and res/raw/; binary data is rejected upstream.
 engine = base / "engine/PatchEngine.kt"
 engine_text = engine.read_text(encoding="utf-8")
-engine_text = engine_text.replace(
-    'if (!(path.startsWith("assets/") || path.startsWith("res/raw/")) || path.contains(\\'\\\\\\\\\\') || path.split(\\'/\\').any { it.isBlank() || it == "." || it == ".." }) return@runCatching false',
-    'if (path.isBlank() || path.startsWith("/") || path.contains(\\'\\\\\\\\\\') || path.contains(\\':\\') || path.indexOf(0.toChar()) >= 0 || path.split(\\'/\\').any { it.isBlank() || it == "." || it == ".." }) return@runCatching false'
-)
-engine_text = engine_text.replace(
-    'require((path.startsWith("assets/") || path.startsWith("res/raw/")) && !path.contains(\\'\\\\\\\\\\') &&\\n                path.split(\\'/\\').none { it.isBlank() || it == "." || it == ".." }) { "Unsafe APK replacement path in manifest." }',
-    'require(path.isNotBlank() && !path.startsWith("/") && !path.contains(\\'\\\\\\\\\\') && !path.contains(\\':\\') &&\\n                path.indexOf(0.toChar()) < 0 && path.split(\\'/\\').none { it.isBlank() || it == "." || it == ".." }) { "Unsafe APK replacement path in manifest." }'
-)
-if "path.startsWith(\"res/raw/\")" in engine_text or "path.startsWith(\"assets/\")" in engine_text:
-    raise SystemExit("P1_ADAPTIVE_FOLLOWUP_ARCHIVE_PATH_WHITELIST_REMAINS")
+lines = engine_text.splitlines()
+first_hits = [i for i, line in enumerate(lines) if "if (!(path.startsWith(\"assets/\")" in line and "res/raw/" in line]
+second_hits = [i for i, line in enumerate(lines) if "require((path.startsWith(\"assets/\")" in line and "res/raw/" in line]
+if len(first_hits) != 1 or len(second_hits) != 1:
+    if "path.startsWith(\"assets/\")" in engine_text or "path.startsWith(\"res/raw/\")" in engine_text:
+        raise SystemExit("P1_ADAPTIVE_FOLLOWUP_ARCHIVE_PATH_ANCHOR_MISMATCH")
+else:
+    lines[first_hits[0]] = "        if (path.isBlank() || path.startsWith(\"/\") || path.contains('\\\\') || path.contains(':') || path.indexOf(0.toChar()) >= 0 || path.split('/').any { it.isBlank() || it == \".\" || it == \"..\" }) return@runCatching false"
+    lines[second_hits[0]] = "            require(path.isNotBlank() && !path.startsWith(\"/\") && !path.contains('\\\\') && !path.contains(':') &&"
+    lines[second_hits[0] + 1] = "                path.indexOf(0.toChar()) < 0 && path.split('/').none { it.isBlank() || it == \".\" || it == \"..\" }) { \"Unsafe APK replacement path in manifest.\" }"
+    engine_text = "\n".join(lines) + "\n"
 engine.write_text(engine_text, encoding="utf-8")
 
 # Postconditions: the source actually used by Gradle must have the new planner,

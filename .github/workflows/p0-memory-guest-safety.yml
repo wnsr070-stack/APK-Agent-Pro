@@ -27,6 +27,7 @@ on:
       - .github/patches/p0-approval-isolation.patch.gz
       - .github/scripts/apply_p1_adaptive_patch_planner.py
       - .github/scripts/apply_p1_adaptive_patch_followup.py
+      - .github/scripts/apply_p1_execution_pipeline.py
       - patch-planner/**
       - .github/scripts/archive_safety.py
 
@@ -98,6 +99,7 @@ jobs:
           python3 .github/scripts/apply_p1_memory_target_hardening.py "$project"
           python3 .github/scripts/apply_p0_approval_isolation.py "$project"
           python3 .github/scripts/apply_p1_adaptive_patch_followup.py "$project"
+          python3 .github/scripts/apply_p1_execution_pipeline.py "$project"
 
       - name: Enforce exclusive P0 workflow session ownership
         shell: bash

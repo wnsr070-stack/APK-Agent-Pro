@@ -219,3 +219,5 @@ if not router_script.is_file():
     raise SystemExit("P1_CONVERSATIONAL_ROUTER_SCRIPT_MISSING")
 exec(compile(router_script.read_text(encoding="utf-8"), str(router_script), "exec"),
      {"__file__": str(router_script), "__name__": "__main__"})
+
+# Keep the workflow path filter active for the conversational request router validation.

@@ -224,7 +224,23 @@ helpers = r'''    private fun regionAt(offset: Int): MemoryRegion? =
     }
 
 '''
-splice(engine, "    private fun buildCandidateOffsets(type: MemoryValueType, regionFilter: String?): List<Int> {", "    private fun writeIntInternal(offset: Int, value: Int, label: String) {", helpers, "Memory typed helpers")
+data = engine.read_text(encoding="utf-8")
+if "    private fun regionAt(offset: Int): MemoryRegion? =" in data:
+    helper_start = "    private fun regionAt(offset: Int): MemoryRegion? ="
+else:
+    helper_start = "    private fun buildCandidateOffsets(type: MemoryValueType, regionFilter: String?): List<Int> {"
+splice(engine, helper_start, "    private fun writeIntInternal(offset: Int, value: Int, label: String) {", helpers, "Memory typed helpers")
+
+data = engine.read_text(encoding="utf-8")
+for signature in (
+    "    private fun regionAt(offset: Int): MemoryRegion? =",
+    "    private fun validOffset(offset: Int, type: MemoryValueType, regionFilter: String?): Boolean {",
+    "    private fun byteSpanValid(offset: Int, length: Int): Boolean {",
+    "    private fun buildCandidateOffsets(type: MemoryValueType, regionFilter: String?): List<Int> {"
+):
+    if data.count(signature) != 1:
+        raise SystemExit("Memory typed helper uniqueness failure: " + signature + " count=" + str(data.count(signature)))
+engine.write_text(data, encoding="utf-8")
 
 data = engine.read_text(encoding="utf-8")
 old = """    fun captureSnapshot() {

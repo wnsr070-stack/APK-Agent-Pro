@@ -1,40 +1,10 @@
 name: P0 memory and guest safety # archive safety model import validated
 
 on:
-  push:
-    branches:
-      - work/p0-memory-guest-safety
-    paths:
-      - .github/workflows/p0-memory-guest-safety.yml
-      - Apk_agent_pro.zip
-      - ROADMAP.md
-      - .github/scripts/apply_source_overrides.py
-      - .github/scripts/apply_dex_merge.py
-      - .github/scripts/apply_memory_lab.py
-      - .github/scripts/apply_memory_target_adapter.py
-      - .github/scripts/apply_memory_target_app.py
-      - .github/scripts/apply_apk_repair.py
-      - .github/scripts/apply_apk_inspection.py
-      - .github/scripts/apply_apk_archive_audit.py
-      - .github/scripts/apply_dex_integrity_audit.py
-      - .github/scripts/apply_p1_memory_target_ui.py
-      - .github/scripts/apply_p1_memory_target_vm.py
-      - .github/scripts/apply_p1_memory_target_hardening.py
-      - .github/scripts/apply_p0_approval_isolation.py
-      - .github/scripts/apply_p0_session_isolation.py
-      - .github/scripts/apply_p0_robolectric_test_fix.py
-      - .github/patches/p0-robolectric-test-fix.patch.gz
-      - .github/patches/p0-approval-isolation.patch.gz
-      - .github/scripts/apply_p1_adaptive_patch_planner.py
-      - .github/scripts/apply_p1_adaptive_patch_followup.py
-      - .github/scripts/apply_p1_conversational_router.py
-      - .github/scripts/apply_p1_execution_pipeline.py
-      - .github/scripts/apply_p1_standalone_cleanup.py
-      - patch-planner/**
-      - .github/scripts/archive_safety.py
+  workflow_dispatch:
 
 permissions:
-  contents: write
+  contents: read
 
 jobs:
   validate-source:
@@ -430,55 +400,6 @@ jobs:
           disable-animations: true
           working-directory: source/Apk_agent_pro
           script: bash ./run-memory-target-emulator-tests.sh
-
-      - name: Persist verified source changes into the canonical source archive
-        shell: bash
-        run: |
-          set -euo pipefail
-          python3 - <<'PY'
-          import os, pathlib, zipfile
-          source = pathlib.Path("source/Apk_agent_pro")
-          if not (source / "settings.gradle.kts").is_file() or not (source / "app/build.gradle.kts").is_file():
-              raise SystemExit("PERSIST_SOURCE_PROJECT_ROOT_INVALID")
-          archive = pathlib.Path("Apk_agent_pro.zip")
-          temporary = archive.with_suffix(".zip.tmp")
-          generated_dirs = {"build", ".gradle", ".kotlin", ".git", ".idea", ".cxx", ".externalNativeBuild", "captures"}
-          generated_files = {"debug.keystore", "ci-shared-debug-signing.init.gradle", "run-memory-target-emulator-tests.sh", "app-signature.txt", "target-signature.txt", "local.properties"}
-          files = sorted(
-              p for p in source.rglob("*")
-              if p.is_file()
-              and not any(part in generated_dirs for part in p.relative_to(source).parts)
-              and p.name not in generated_files
-          )
-          if not files:
-              raise SystemExit("PERSIST_SOURCE_EMPTY")
-          with zipfile.ZipFile(temporary, "w", compression=zipfile.ZIP_DEFLATED, compresslevel=6) as output:
-              for file in files:
-                  output.write(file, file.relative_to(source.parent).as_posix())
-          with zipfile.ZipFile(temporary, "r") as check:
-              bad = check.testzip()
-              if bad:
-                  raise SystemExit("PERSISTED_SOURCE_ZIP_CORRUPT_ENTRY=" + bad)
-              names = check.namelist()
-              if "Apk_agent_pro/settings.gradle.kts" not in names:
-                  raise SystemExit("PERSISTED_SOURCE_SETTINGS_MISSING")
-              hidden = sum(1 for name in names if any(part.startswith(".") for part in pathlib.PurePosixPath(name).parts))
-          os.replace(temporary, archive)
-          print("CANONICAL_SOURCE_ARCHIVE_REBUILT=true")
-          print("CANONICAL_SOURCE_FILES=" + str(len(files)))
-          print("CANONICAL_SOURCE_HIDDEN_ENTRIES=" + str(hidden))
-          print("CANONICAL_SOURCE_ARCHIVE_BYTES=" + str(archive.stat().st_size))
-          PY
-          git config user.name "github-actions[bot]"
-          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          git add Apk_agent_pro.zip
-          if git diff --cached --quiet; then
-            echo "CANONICAL_SOURCE_ALREADY_CONTAINS_VERIFIED_PATCHES=true"
-          else
-            git commit -m "chore: persist verified source patches in canonical archive"
-            git push origin "HEAD:${GITHUB_REF_NAME}"
-            echo "CANONICAL_SOURCE_PATCHES_COMMITTED=true"
-          fi
 
       - name: Upload build outputs and reports
         if: always()

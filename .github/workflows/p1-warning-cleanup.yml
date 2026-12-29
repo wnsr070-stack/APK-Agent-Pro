@@ -66,7 +66,7 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          export ANDROID_HOME="\${ANDROID_HOME:-/usr/local/lib/android/sdk}"
+          export ANDROID_HOME="${ANDROID_HOME:-/usr/local/lib/android/sdk}"
           SDKMANAGER="$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager"
           test -x "$SDKMANAGER"
           set +o pipefail
@@ -164,7 +164,7 @@ jobs:
             exit 1
           fi
           git commit -m "chore: clear Kotlin warnings and modernize Actions runtimes"
-          git push origin "HEAD:\${GITHUB_REF_NAME}"
+          git push origin "HEAD:${GITHUB_REF_NAME}"
           echo "P1_WARNING_CLEANUP_PERSISTED=true"
 
       - name: Upload APKs and test reports

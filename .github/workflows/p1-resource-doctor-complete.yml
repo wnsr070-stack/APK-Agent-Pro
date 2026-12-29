@@ -1,0 +1,169 @@
+name: P1 Resource Doctor complete integration
+
+on:
+  push:
+    branches:
+      - work/p0-memory-guest-safety
+    paths:
+      - .github/workflows/p1-resource-doctor-complete.yml
+      - .github/patches/p1-resource-doctor.part*
+
+permissions:
+  contents: write
+
+jobs:
+  resource-doctor:
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Validate and extract canonical source
+        shell: bash
+        run: |
+          set -euo pipefail
+          python3 .github/scripts/archive_safety.py --archive Apk_agent_pro.zip --sanitize-generated
+          python3 .github/scripts/archive_safety.py --self-test
+          python3 .github/scripts/archive_safety.py --archive Apk_agent_pro.zip --destination source
+          test -f source/Apk_agent_pro/settings.gradle.kts
+
+      - name: Apply Resource Doctor implementation to the canonical source
+        shell: bash
+        run: |
+          set -euo pipefail
+          python3 - <<'PY'
+          import base64
+          import lzma
+          from pathlib import Path
+          parts = [Path(f".github/patches/p1-resource-doctor.part{i}") for i in range(1, 4)]
+          if not all(path.is_file() and path.stat().st_size > 0 for path in parts):
+              raise SystemExit("RESOURCE_DOCTOR_PATCH_PART_MISSING")
+          encoded = "".join(path.read_text(encoding="ascii").strip() for path in parts)
+          patch = lzma.decompress(base64.b64decode(encoded, validate=True))
+          if not patch.startswith(b"diff --git "):
+              raise SystemExit("RESOURCE_DOCTOR_PATCH_FORMAT_INVALID")
+          Path("/tmp/p1-resource-doctor.patch").write_bytes(patch)
+          print("RESOURCE_DOCTOR_PATCH_BYTES=" + str(len(patch)))
+          PY
+          git apply --check /tmp/p1-resource-doctor.patch
+          git apply /tmp/p1-resource-doctor.patch
+          test -s source/Apk_agent_pro/app/src/main/java/com/example/engine/ResourceDoctorEngine.kt
+          test -s source/Apk_agent_pro/app/src/main/java/com/example/ui/screens/ResourceDoctorScreen.kt
+          test -s source/Apk_agent_pro/app/src/test/java/com/example/engine/ResourceDoctorEngineTest.kt
+          echo "RESOURCE_DOCTOR_SOURCE_INTEGRATION_APPLIED=true"
+
+      - name: Set up JDK 21
+        uses: actions/setup-java@v6
+        with:
+          distribution: temurin
+          java-version: '21'
+
+      - name: Create ephemeral CI debug signing key
+        working-directory: source/Apk_agent_pro
+        shell: bash
+        run: |
+          set -euo pipefail
+          if [[ ! -s debug.keystore ]]; then
+            keytool -genkeypair -v \
+              -keystore debug.keystore \
+              -storepass android \
+              -alias androiddebugkey \
+              -keypass android \
+              -keyalg RSA \
+              -keysize 2048 \
+              -validity 10000 \
+              -dname "CN=Android Debug,O=Android,C=US"
+          fi
+          test -s debug.keystore
+          echo "EPHEMERAL_DEBUG_KEY_READY=true"
+
+      - name: Install Android SDK packages
+        shell: bash
+        run: |
+          set -euo pipefail
+          export ANDROID_HOME="${ANDROID_HOME:-/usr/local/lib/android/sdk}"
+          SDKMANAGER="$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager"
+          test -x "$SDKMANAGER"
+          set +o pipefail
+          yes | "$SDKMANAGER" --licenses >/dev/null
+          set -o pipefail
+          "$SDKMANAGER" --install "build-tools;35.0.0" "platform-tools"
+          test -x "$ANDROID_HOME/build-tools/35.0.0/zipalign"
+          test -x "$ANDROID_HOME/build-tools/35.0.0/apksigner"
+          echo "ANDROID_SDK_PACKAGES_READY=true"
+
+      - name: Build APKs and run all unit tests
+        working-directory: source/Apk_agent_pro
+        env:
+          JAVA_TOOL_OPTIONS: -Drobolectric.dependency.repo.url=https://maven-central.storage-download.googleapis.com/maven2
+        shell: bash
+        run: |
+          set -euo pipefail
+          chmod +x gradlew
+          ./gradlew --no-daemon --no-configuration-cache --warning-mode all :app:assembleDebug :memorytesttarget:assembleDebug :app:testDebugUnitTest
+          test -s app/build/outputs/apk/debug/app-debug.apk
+          test -s memorytesttarget/build/outputs/apk/debug/memorytesttarget-debug.apk
+          echo "P1_RESOURCE_DOCTOR_BUILD_AND_TEST_PASS=true"
+
+      - name: Persist verified Resource Doctor source into canonical archive
+        shell: bash
+        run: |
+          set -euo pipefail
+          chmod 644 source/Apk_agent_pro/gradlew
+          python3 - <<'PY'
+          import os
+          import pathlib
+          import zipfile
+          source = pathlib.Path("source/Apk_agent_pro")
+          archive = pathlib.Path("Apk_agent_pro.zip")
+          temporary = archive.with_suffix(".zip.tmp")
+          generated_dirs = {"build", ".gradle", ".kotlin", ".git", ".idea", ".cxx", ".externalNativeBuild", "captures"}
+          generated_files = {"debug.keystore", "local.properties"}
+          files = sorted(path for path in source.rglob("*") if path.is_file()
+                         and not any(part in generated_dirs for part in path.relative_to(source).parts)
+                         and path.name not in generated_files)
+          if not files:
+              raise SystemExit("RESOURCE_DOCTOR_CANONICAL_SOURCE_EMPTY")
+          with zipfile.ZipFile(temporary, "w", zipfile.ZIP_DEFLATED, compresslevel=6) as output:
+              for path in files:
+                  output.write(path, path.relative_to(source.parent).as_posix())
+          with zipfile.ZipFile(temporary) as check:
+              bad = check.testzip()
+              if bad:
+                  raise SystemExit("RESOURCE_DOCTOR_ARCHIVE_CORRUPT=" + bad)
+              names = check.namelist()
+              required = [
+                  "Apk_agent_pro/app/src/main/java/com/example/engine/ResourceDoctorEngine.kt",
+                  "Apk_agent_pro/app/src/main/java/com/example/ui/screens/ResourceDoctorScreen.kt",
+                  "Apk_agent_pro/app/src/main/java/com/example/ui/AppRoutes.kt",
+                  "Apk_agent_pro/settings.gradle.kts"
+              ]
+              missing = [name for name in required if name not in names]
+              if missing:
+                  raise SystemExit("RESOURCE_DOCTOR_ARCHIVE_MISSING=" + ",".join(missing))
+          os.replace(temporary, archive)
+          print("RESOURCE_DOCTOR_CANONICAL_SOURCE_FILES=" + str(len(files)))
+          print("RESOURCE_DOCTOR_CANONICAL_ARCHIVE_BYTES=" + str(archive.stat().st_size))
+          PY
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add Apk_agent_pro.zip
+          if git diff --cached --quiet; then
+            echo "RESOURCE_DOCTOR_SOURCE_ALREADY_PERSISTED=true"
+          else
+            git commit -m "chore: persist complete Resource Doctor integration"
+            git push origin HEAD:work/p0-memory-guest-safety
+            echo "RESOURCE_DOCTOR_SOURCE_PERSISTED=true"
+          fi
+
+      - name: Upload APKs and complete test reports
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: p1-resource-doctor-complete-results
+          path: |
+            source/Apk_agent_pro/app/build/outputs/apk/debug/*.apk
+            source/Apk_agent_pro/memorytesttarget/build/outputs/apk/debug/*.apk
+            source/Apk_agent_pro/app/build/reports/tests/testDebugUnitTest/
+          if-no-files-found: warn
+          retention-days: 7

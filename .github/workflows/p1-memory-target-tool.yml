@@ -101,6 +101,8 @@ jobs:
           echo "MEMORY_TARGET_BOTH_APKS_BUILT_AND_VERIFIED=true"
 
       - name: Run separate-app Binder instrumentation tests on Android 13
+        env:
+          ANDROID_I_WANT_MY_TCG: "yes"
         uses: reactivecircus/android-emulator-runner@v2
         with:
           api-level: 33

@@ -42,6 +42,9 @@ jobs:
           python3 .github/scripts/apply_memory_lab.py "$project"
           python3 .github/scripts/apply_memory_target_adapter.py "$project"
           python3 .github/scripts/apply_memory_target_app.py "$project"
+          echo "MEMORY_SANDBOX_SCREEN_SOURCE_CONTEXT_BEGIN"
+          grep -n -E -C 3 'guestAccessStatus|onRefreshDiagnostics|var editTarget|TabRow\(' "$project/app/src/main/java/com/example/ui/screens/MemorySandboxScreen.kt" || true
+          echo "MEMORY_SANDBOX_SCREEN_SOURCE_CONTEXT_END"
           python3 .github/scripts/apply_p1_memory_target_ui.py "$project"
           python3 .github/scripts/apply_p1_memory_target_vm.py "$project"
           python3 .github/scripts/apply_p1_memory_target_hardening.py "$project"

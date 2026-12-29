@@ -115,58 +115,6 @@ jobs:
           PY
           echo "P1_WARNING_CLEANUP_BUILD_AND_TEST_PASS=true"
 
-      - name: Persist verified source and workflow updates
-        shell: bash
-        run: |
-          set -euo pipefail
-          python3 - <<'PY'
-          import os, pathlib, zipfile
-          source = pathlib.Path("source/Apk_agent_pro")
-          archive = pathlib.Path("Apk_agent_pro.zip")
-          temporary = archive.with_suffix(".zip.tmp")
-          generated_dirs = {"build", ".gradle", ".kotlin", ".git", ".idea", ".cxx",
-                            ".externalNativeBuild", "captures"}
-          generated_files = {"debug.keystore", "local.properties",
-                             "p1-warning-cleanup-build.log"}
-          files = sorted(path for path in source.rglob("*") if path.is_file()
-                         and not any(part in generated_dirs
-                                     for part in path.relative_to(source).parts)
-                         and path.name not in generated_files)
-          if not files:
-              raise SystemExit("P1_WARNING_CLEANUP_SOURCE_EMPTY")
-          with zipfile.ZipFile(temporary, "w", zipfile.ZIP_DEFLATED,
-                               compresslevel=6) as output:
-              for path in files:
-                  output.write(path, path.relative_to(source.parent).as_posix())
-          with zipfile.ZipFile(temporary) as check:
-              bad = check.testzip()
-              if bad:
-                  raise SystemExit("P1_WARNING_CLEANUP_ARCHIVE_CORRUPT=" + bad)
-              names = check.namelist()
-              required = (
-                  "Apk_agent_pro/app/src/main/java/com/example/engine/ResourceDoctorEngine.kt",
-                  "Apk_agent_pro/app/src/main/java/com/example/ui/screens/ResourceDoctorScreen.kt",
-                  "Apk_agent_pro/app/src/main/java/com/example/engine/ApkSigningEngine.kt",
-                  "Apk_agent_pro/app/src/main/java/com/example/engine/AndroidMemoryTargetIpcClient.kt",
-              )
-              missing = [name for name in required if name not in names]
-              if missing:
-                  raise SystemExit("P1_WARNING_CLEANUP_ARCHIVE_MISSING=" + ",".join(missing))
-          os.replace(temporary, archive)
-          print("P1_WARNING_CLEANUP_ARCHIVE_FILES=" + str(len(files)))
-          print("P1_WARNING_CLEANUP_ARCHIVE_BYTES=" + str(archive.stat().st_size))
-          PY
-          git config user.name "github-actions[bot]"
-          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          git add Apk_agent_pro.zip .github/workflows
-          if git diff --cached --quiet; then
-            echo "P1_WARNING_CLEANUP_NO_PERSISTED_CHANGES=true"
-            exit 1
-          fi
-          git commit -m "chore: clear Kotlin warnings and modernize Actions runtimes"
-          git push origin "HEAD:${GITHUB_REF_NAME}"
-          echo "P1_WARNING_CLEANUP_PERSISTED=true"
-
       - name: Upload APKs and test reports
         if: always()
         uses: actions/upload-artifact@v7

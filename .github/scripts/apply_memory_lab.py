@@ -330,9 +330,11 @@ addition = r'''    @Test
     }
 
 '''
-if anchor in data:
+if "memorySandboxFuzzyAndTypedComparisonsUseRawValues" in data:
+    print("Memory typed regression tests already present")
+elif anchor in data:
     tests.write_text(data.replace(anchor, addition + anchor, 1), encoding="utf-8")
-elif "memorySandboxFuzzyAndTypedComparisonsUseRawValues" not in data:
+else:
     raise SystemExit("Memory test anchor mismatch")
 
 print("MEMORY_LAB_OVERRIDE_APPLIED=true")

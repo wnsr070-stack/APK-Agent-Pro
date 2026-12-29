@@ -1,6 +1,7 @@
 name: P1 Memory Target tool integration and verification
 
 on:
+  workflow_dispatch:
   push:
     branches:
       - work/p0-memory-guest-safety

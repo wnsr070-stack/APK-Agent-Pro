@@ -5,6 +5,9 @@ src = root / "app/src/main/java/com/example"
 
 def patch(path, old, new, label):
     data = path.read_text(encoding="utf-8")
+    if new in data:
+        print(label + ": already applied")
+        return
     if data.count(old) != 1:
         raise SystemExit(label + ": anchor count " + str(data.count(old)))
     path.write_text(data.replace(old, new, 1), encoding="utf-8")
@@ -13,15 +16,25 @@ vm = src / "ui/MainViewModel.kt"
 patch(vm, 'import com.example.engine.MemorySandboxEngine\n',
       'import com.example.engine.MemorySandboxEngine\nimport com.example.engine.AndroidMemoryTargetIpcClient\n', "IPC import")
 patch(vm, 'import java.util.UUID\n', 'import java.util.UUID\nimport org.json.JSONObject\n', "JSON import")
-patch(vm, '''    val guestAccessStatus: String = "BLOCKED: No verified rooted Android guest active.",
-    val snapshotDiffText: String = "",''',
-'''    val guestAccessStatus: String = "BLOCKED: No verified rooted Android guest active.",
-    val memoryTargetConnected: Boolean = false,
-    val memoryTargetBusy: Boolean = false,
-    val memoryTargetStatus: String = "لم يتم الاتصال بالهدف التجريبي.",
-    val memoryTargetValues: Map<String, String> = emptyMap(),
-    val memoryTargetAudit: List<String> = emptyList(),
-    val snapshotDiffText: String = "",''', "target state")
+state_fields = (
+    '    val memoryTargetConnected: Boolean = false,',
+    '    val memoryTargetBusy: Boolean = false,',
+    '    val memoryTargetStatus: String = "لم يتم الاتصال بالهدف التجريبي.",',
+    '    val memoryTargetValues: Map<String, String> = emptyMap(),',
+    '    val memoryTargetAudit: List<String> = emptyList(),'
+)
+state_data = vm.read_text(encoding="utf-8")
+missing_state_fields = [line for line in state_fields if line not in state_data]
+if missing_state_fields:
+    anchor = '    val snapshotDiffText: String = "",'
+    if state_data.count(anchor) != 1:
+        raise SystemExit("target state: missing fields " + repr(missing_state_fields) +
+                         "; snapshotDiffText anchor count " + str(state_data.count(anchor)))
+    insertion = "\n".join(missing_state_fields) + "\n"
+    vm.write_text(state_data.replace(anchor, insertion + anchor, 1), encoding="utf-8")
+    print("target state: added " + str(len(missing_state_fields)) + " missing fields")
+else:
+    print("target state: all target fields already exist")
 patch(vm, '''    val memorySandbox = MemorySandboxEngine()
     private val toolRepoManager''',
 '''    val memorySandbox = MemorySandboxEngine()

@@ -35,17 +35,39 @@ if missing_state_fields:
     print("target state: added " + str(len(missing_state_fields)) + " missing fields")
 else:
     print("target state: all target fields already exist")
-patch(vm, '''    val memorySandbox = MemorySandboxEngine()
-    private val toolRepoManager''',
-'''    val memorySandbox = MemorySandboxEngine()
-    private var memoryTargetClient: AndroidMemoryTargetIpcClient? = null
-    private val memoryTargetAuditFile = File(context.filesDir, "memory_target_audit.jsonl")
-    private val toolRepoManager''', "target client")
-patch(vm, '''                guestAccessStatus = guestGate.message,
-                snapshotDiffText = memorySandbox.compareWithSnapshotReport(),''',
-'''                guestAccessStatus = guestGate.message,
-                memoryTargetAudit = loadMemoryTargetAudit(),
-                snapshotDiffText = memorySandbox.compareWithSnapshotReport(),''', "restore audit")
+vm_data = vm.read_text(encoding="utf-8")
+if "private var memoryTargetClient:" not in vm_data:
+    anchor = '    private val toolRepoManager'
+    if vm_data.count(anchor) != 1:
+        raise SystemExit("target client: expected one toolRepoManager anchor, found " + str(vm_data.count(anchor)))
+    fields = (
+        '    private var memoryTargetClient: AndroidMemoryTargetIpcClient? = null\\n'
+        '    private val memoryTargetAuditFile = File(context.filesDir, "memory_target_audit.jsonl")\\n'
+    )
+    vm.write_text(vm_data.replace(anchor, fields + anchor, 1), encoding="utf-8")
+    print("target client: client and audit fields added")
+else:
+    print("target client: existing client field retained")
+vm_data = vm.read_text(encoding="utf-8")
+if "memoryTargetAuditFile" not in vm_data and "memoryTargetAuditStore" not in vm_data:
+    anchor = '    private val toolRepoManager'
+    if vm_data.count(anchor) != 1:
+        raise SystemExit("audit file: expected one toolRepoManager anchor, found " + str(vm_data.count(anchor)))
+    vm.write_text(vm_data.replace(anchor,
+        '    private val memoryTargetAuditFile = File(context.filesDir, "memory_target_audit.jsonl")\\n' + anchor, 1),
+        encoding="utf-8")
+    print("audit file: added")
+
+vm_data = vm.read_text(encoding="utf-8")
+if "memoryTargetAudit = loadMemoryTargetAudit()" not in vm_data:
+    anchor = '                snapshotDiffText = memorySandbox.compareWithSnapshotReport(),'
+    if vm_data.count(anchor) != 1:
+        raise SystemExit("restore audit: snapshot report anchor count " + str(vm_data.count(anchor)))
+    vm.write_text(vm_data.replace(anchor,
+        '                memoryTargetAudit = loadMemoryTargetAudit(),\\n' + anchor, 1), encoding="utf-8")
+    print("restore audit: added")
+else:
+    print("restore audit: already present")
 
 methods = r'''    // ---- Authorized synthetic Memory Target IPC ----
     private fun loadMemoryTargetAudit(): List<String> = runCatching {
@@ -156,8 +178,15 @@ methods = r'''    // ---- Authorized synthetic Memory Target IPC ----
     }
 
 '''
-patch(vm, '    // ---- Memory Sandbox ----\n    fun selectMemoryRegion(regionName: String) {',
-      methods + '    // ---- Memory Sandbox ----\n    fun selectMemoryRegion(regionName: String) {', "target actions")
+vm_data = vm.read_text(encoding="utf-8")
+if "fun connectMemoryTarget()" not in vm_data:
+    anchor = '    // ---- Memory Sandbox ----\\n    fun selectMemoryRegion(regionName: String) {'
+    if vm_data.count(anchor) != 1:
+        raise SystemExit("target actions: Memory Sandbox insertion anchor count " + str(vm_data.count(anchor)))
+    vm.write_text(vm_data.replace(anchor, methods + anchor, 1), encoding="utf-8")
+    print("target actions: added")
+else:
+    print("target actions: existing methods retained")
 data = vm.read_text(encoding="utf-8")
 if "override fun onCleared()" in data:
     raise SystemExit("onCleared already exists")
@@ -174,7 +203,9 @@ data = data[:i] + '''    override fun onCleared() {
 vm.write_text(data, encoding="utf-8")
 
 activity = root / "app/src/main/java/com/example/MainActivity.kt"
-patch(activity,
+activity_data = activity.read_text(encoding="utf-8")
+if "targetConnected = uiState.memoryTargetConnected" not in activity_data:
+    patch(activity,
 '''                        guestAccessStatus = uiState.guestAccessStatus,
                         onRefreshDiagnostics = viewModel::refreshMemoryDiagnostics,''',
 '''                        guestAccessStatus = uiState.guestAccessStatus,
@@ -188,6 +219,8 @@ patch(activity,
                         onRefreshTarget = viewModel::refreshMemoryTarget,
                         onWriteTargetValue = viewModel::writeMemoryTargetValue,
                         onRefreshDiagnostics = viewModel::refreshMemoryDiagnostics,''', "activity wiring")
+else:
+    print("activity wiring: already present")
 
 client = src / "engine/AndroidMemoryTargetIpcClient.kt"
 patch(client,

@@ -139,6 +139,12 @@ jobs:
           working-directory: source/Apk_agent_pro
           script: |
             set -euo pipefail
+            TARGET_APK=memorytesttarget/build/outputs/apk/debug/memorytesttarget-debug.apk
+            test -s "$TARGET_APK"
+            adb install -r "$TARGET_APK"
+            adb shell pm path com.aistudio.apkagentpro.memorytarget
+            adb shell dumpsys package com.aistudio.apkagentpro.memorytarget | grep -F "com.aistudio.apkagentpro.memorytarget"
+            echo "MEMORY_TARGET_SEPARATE_APP_INSTALLED=true"
             chmod +x gradlew
             ./gradlew --no-daemon --no-configuration-cache --init-script ci-maven-mirror.init.gradle --warning-mode all :app:connectedDebugAndroidTest
             RESULTS=app/build/outputs/androidTest-results/connected/debug

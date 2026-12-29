@@ -189,18 +189,20 @@ else:
     print("target actions: existing methods retained")
 data = vm.read_text(encoding="utf-8")
 if "override fun onCleared()" in data:
-    raise SystemExit("onCleared already exists")
-i = data.rfind("}")
-if i < 0:
-    raise SystemExit("ViewModel class ending missing")
-data = data[:i] + '''    override fun onCleared() {
+    print("onCleared: existing lifecycle cleanup retained")
+else:
+    i = data.rfind("}")
+    if i < 0:
+        raise SystemExit("ViewModel class ending missing")
+    data = data[:i] + '''    override fun onCleared() {
         runCatching { memoryTargetClient?.disconnect() }
         memoryTargetClient = null
         super.onCleared()
     }
 }
 '''
-vm.write_text(data, encoding="utf-8")
+    vm.write_text(data, encoding="utf-8")
+    print("onCleared: lifecycle cleanup added")
 
 activity = root / "app/src/main/java/com/example/MainActivity.kt"
 activity_data = activity.read_text(encoding="utf-8")

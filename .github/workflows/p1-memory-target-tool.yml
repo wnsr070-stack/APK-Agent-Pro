@@ -88,8 +88,34 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
+          cat > ci-maven-mirror.init.gradle <<'EOF'
+          def centralMirror = uri('https://maven-central.storage-download.googleapis.com/maven2/')
+          def redirectCentralRepositories = { repositories ->
+            repositories.whenObjectAdded { repository ->
+              if (repository instanceof org.gradle.api.artifacts.repositories.MavenArtifactRepository &&
+                  repository.url.host == 'repo.maven.apache.org') {
+                println("CI_MAVEN_CENTRAL_MIRROR_REDIRECT=" + repository.name)
+                repository.url = centralMirror
+              }
+            }
+            repositories.each { repository ->
+              if (repository instanceof org.gradle.api.artifacts.repositories.MavenArtifactRepository &&
+                  repository.url.host == 'repo.maven.apache.org') {
+                println("CI_MAVEN_CENTRAL_MIRROR_REDIRECT=" + repository.name)
+                repository.url = centralMirror
+              }
+            }
+          }
+          gradle.settingsEvaluated { settings ->
+            redirectCentralRepositories(settings.pluginManagement.repositories)
+            redirectCentralRepositories(settings.dependencyResolutionManagement.repositories)
+          }
+          gradle.beforeProject { project ->
+            redirectCentralRepositories(project.repositories)
+          }
+          EOF
           chmod +x gradlew
-          ./gradlew --no-daemon --no-configuration-cache --warning-mode all :app:assembleDebug :memorytesttarget:assembleDebug :app:testDebugUnitTest 2>&1 | tee memory-target-build.log
+          ./gradlew --no-daemon --no-configuration-cache --init-script ci-maven-mirror.init.gradle --warning-mode all :app:assembleDebug :memorytesttarget:assembleDebug :app:testDebugUnitTest 2>&1 | tee memory-target-build.log
           APP=app/build/outputs/apk/debug/app-debug.apk
           TARGET=memorytesttarget/build/outputs/apk/debug/memorytesttarget-debug.apk
           test -s "$APP"
@@ -114,7 +140,7 @@ jobs:
           script: |
             set -euo pipefail
             chmod +x gradlew
-            ./gradlew --no-daemon --no-configuration-cache --warning-mode all :app:connectedDebugAndroidTest
+            ./gradlew --no-daemon --no-configuration-cache --init-script ci-maven-mirror.init.gradle --warning-mode all :app:connectedDebugAndroidTest
             RESULTS=app/build/outputs/androidTest-results/connected/debug
             test -d "$RESULTS"
             python3 - "$RESULTS" <<'PY'

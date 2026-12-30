@@ -1,4 +1,4 @@
-name: P1 missing tools and Memory Lab integration (archive idempotency fix)
+name: P1 missing tools and Memory Lab integration (exportedCount fix)
 
 on:
   workflow_dispatch:

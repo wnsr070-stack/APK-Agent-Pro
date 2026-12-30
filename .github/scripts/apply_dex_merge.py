@@ -129,15 +129,22 @@ new = '''        val dexReplacements = replacements.filterKeys { it.matches(Rege
             sourceApk = sourceApk,
             outputApk = outputApk,
             entryReplacements = safeReplacements,'''
-if value.count(old) != 1:
+if value.count(old) == 1:
+    p.write_text(value.replace(old, new, 1), encoding="utf-8")
+    print("DEX_MERGE_PATCHED=PatchLabEngine integration")
+elif "DexMergeEngine.mergeDexEntries" in value:
+    print("DEX_MERGE_ALREADY_APPLIED=PatchLabEngine integration")
+else:
     raise SystemExit("PatchLabEngine DEX guard anchor mismatch: " + str(value.count(old)))
-p.write_text(value.replace(old, new, 1), encoding="utf-8")
 
 test = project / "app/src/test/java/com/example/CoordinatorRoutingAndP0Test.kt"
 value = test.read_text(encoding="utf-8")
-start = value.index('    @Test fun partialDexReplacementIsRejectedBeforeRepackaging()')
-end = value.index('\n    @Test fun toolPolicyUsesCapabilitiesNotBrandNames()', start)
-replacement = '''    @Test fun dexMergePreservesEveryOriginalClassAcrossMultidex() {
+if '    @Test fun dexMergePreservesEveryOriginalClassAcrossMultidex()' in value:
+    print("DEX_MERGE_ALREADY_APPLIED=multidex-preservation-test")
+else:
+    start = value.index('    @Test fun partialDexReplacementIsRejectedBeforeRepackaging()')
+    end = value.index('\n    @Test fun toolPolicyUsesCapabilitiesNotBrandNames()', start)
+    replacement = '''    @Test fun dexMergePreservesEveryOriginalClassAcrossMultidex() {
         val dir = Files.createTempDirectory("dex-merge").toFile()
         try {
             fun assemble(name: String, classes: Map<String, String>): File {
@@ -186,7 +193,7 @@ replacement = '''    @Test fun dexMergePreservesEveryOriginalClassAcrossMultidex
         } finally { dir.deleteRecursively() }
     }
 '''
-test.write_text(value[:start] + replacement + value[end:], encoding="utf-8")
+    test.write_text(value[:start] + replacement + value[end:], encoding="utf-8")
 
 print("DEX_MERGE_ENGINE_APPLIED=true")
 print("DEX_MERGE_POLICY=REPLACE_EXISTING_CLASSES_IN_ORIGINAL_DEX_ENTRY_PRESERVE_ALL_OTHER_CLASSES_AND_MULTIDEX_ENTRIES")

@@ -1,0 +1,169 @@
+name: P1 Memory Lab complete verification
+
+on:
+  workflow_dispatch:
+  push:
+    branches:
+      - work/p0-memory-guest-safety
+    paths:
+      - .github/workflows/p1-memory-lab-complete.yml
+      - .github/scripts/apply_memory_lab.py
+      - .github/scripts/apply_memory_target_adapter.py
+      - .github/scripts/apply_memory_target_app.py
+      - .github/scripts/apply_p1_memory_target_ui.py
+      - .github/scripts/apply_p1_memory_target_vm.py
+      - .github/scripts/apply_p1_memory_target_hardening.py
+      - .github/scripts/run_binder_tests.sh
+      - Apk_agent_pro.zip
+
+permissions:
+  contents: read
+
+jobs:
+  memory-target-tool:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Validate and extract canonical source
+        shell: bash
+        run: |
+          set -euo pipefail
+          python3 .github/scripts/archive_safety.py --self-test
+          python3 .github/scripts/archive_safety.py --archive Apk_agent_pro.zip --destination source
+          test -f source/Apk_agent_pro/settings.gradle.kts
+          echo "MEMORY_TARGET_SOURCE_ARCHIVE_VALID=true"
+
+      - name: Apply Memory Lab target tool and UI
+        shell: bash
+        run: |
+          set -euo pipefail
+          project=source/Apk_agent_pro
+          python3 .github/scripts/apply_memory_lab.py "$project"
+          python3 .github/scripts/apply_memory_target_adapter.py "$project"
+          python3 .github/scripts/apply_memory_target_app.py "$project"
+          echo "MEMORY_SANDBOX_SCREEN_SOURCE_CONTEXT_BEGIN"
+          grep -n -E -C 3 'guestAccessStatus|onRefreshDiagnostics|var editTarget|TabRow\(' "$project/app/src/main/java/com/example/ui/screens/MemorySandboxScreen.kt" || true
+          echo "MEMORY_SANDBOX_SCREEN_SOURCE_CONTEXT_END"
+          python3 .github/scripts/apply_p1_memory_target_ui.py "$project"
+          python3 .github/scripts/apply_p1_memory_target_vm.py "$project"
+          python3 .github/scripts/apply_p1_memory_target_hardening.py "$project"
+          test -s "$project/app/src/main/java/com/example/engine/AndroidMemoryTargetIpcClient.kt"
+          test -s "$project/memorytesttarget/src/main/java/com/aistudio/apkagentpro/memorytarget/MemoryTestService.java"
+          echo "MEMORY_TARGET_UI_AND_IPC_INTEGRATION_APPLIED=true"
+
+      - name: Set up JDK 21
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+
+      - name: Create ephemeral CI debug keystore
+        working-directory: source/Apk_agent_pro
+        shell: bash
+        run: |
+          set -euo pipefail
+          keytool -genkeypair -v -keystore debug.keystore -storepass android -alias androiddebugkey -keypass android -dname "CN=Android Debug,O=Android,C=US" -keyalg RSA -storetype JKS -keysize 2048 -validity 10000
+          test -s debug.keystore
+
+      - name: Install Android SDK build tools
+        shell: bash
+        run: |
+          set -euo pipefail
+          export ANDROID_HOME="${ANDROID_HOME:-/usr/local/lib/android/sdk}"
+          SDKMANAGER="$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager"
+          test -x "$SDKMANAGER"
+          set +o pipefail
+          yes | "$SDKMANAGER" --licenses >/dev/null
+          set -o pipefail
+          "$SDKMANAGER" --install "build-tools;35.0.0" "platform-tools" "emulator"
+          test -x "$ANDROID_HOME/build-tools/35.0.0/zipalign"
+          test -x "$ANDROID_HOME/build-tools/35.0.0/apksigner"
+
+      - name: Build both APKs and run complete unit tests
+        working-directory: source/Apk_agent_pro
+        env:
+          JAVA_TOOL_OPTIONS: -Drobolectric.dependency.repo.url=https://maven-central.storage-download.googleapis.com/maven2
+        shell: bash
+        run: |
+          set -euo pipefail
+          cat > ci-maven-mirror.init.gradle <<'EOF'
+          def centralMirror = uri('https://maven-central.storage-download.googleapis.com/maven2/')
+          def redirectCentralRepositories = { repositories ->
+            repositories.whenObjectAdded { repository ->
+              if (repository instanceof org.gradle.api.artifacts.repositories.MavenArtifactRepository &&
+                  repository.url.host == 'repo.maven.apache.org') {
+                println("CI_MAVEN_CENTRAL_MIRROR_REDIRECT=" + repository.name)
+                repository.url = centralMirror
+              }
+            }
+            repositories.each { repository ->
+              if (repository instanceof org.gradle.api.artifacts.repositories.MavenArtifactRepository &&
+                  repository.url.host == 'repo.maven.apache.org') {
+                println("CI_MAVEN_CENTRAL_MIRROR_REDIRECT=" + repository.name)
+                repository.url = centralMirror
+              }
+            }
+          }
+          gradle.settingsEvaluated { settings ->
+            redirectCentralRepositories(settings.pluginManagement.repositories)
+            redirectCentralRepositories(settings.dependencyResolutionManagement.repositories)
+          }
+          gradle.beforeProject { project ->
+            redirectCentralRepositories(project.repositories)
+          }
+          EOF
+          chmod +x gradlew
+          ./gradlew --no-daemon --no-configuration-cache --init-script ci-maven-mirror.init.gradle --warning-mode all :app:assembleDebug :memorytesttarget:assembleDebug :app:testDebugUnitTest 2>&1 | tee memory-target-build.log
+          APP=app/build/outputs/apk/debug/app-debug.apk
+          TARGET=memorytesttarget/build/outputs/apk/debug/memorytesttarget-debug.apk
+          test -s "$APP"
+          test -s "$TARGET"
+          "$ANDROID_HOME/build-tools/35.0.0/zipalign" -c -v 4 "$APP"
+          "$ANDROID_HOME/build-tools/35.0.0/zipalign" -c -v 4 "$TARGET"
+          "$ANDROID_HOME/build-tools/35.0.0/apksigner" verify --verbose --print-certs "$APP"
+          "$ANDROID_HOME/build-tools/35.0.0/apksigner" verify --verbose --print-certs "$TARGET"
+          echo "MEMORY_TARGET_BOTH_APKS_BUILT_AND_VERIFIED=true"
+
+      - name: Enable and verify KVM
+        shell: bash
+        run: |
+          set -euo pipefail
+          test -e /dev/kvm || { echo "::error::/dev/kvm missing on runner"; exit 1; }
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+          sudo udevadm settle
+          test -r /dev/kvm && test -w /dev/kvm || { echo "::error::no access to /dev/kvm"; exit 1; }
+          ANDROID_HOME="${ANDROID_HOME:-/usr/local/lib/android/sdk}"
+          test -x "$ANDROID_HOME/emulator/emulator" || { echo "::error::emulator binary not found"; exit 1; }
+          "$ANDROID_HOME/emulator/emulator" -accel-check
+
+      - name: Run separate-app Binder instrumentation tests on Android 13
+        uses: reactivecircus/android-emulator-runner@v2
+        with:
+          api-level: 33
+          arch: x86_64
+          target: google_apis
+          profile: pixel_2
+          disable-animations: true
+          disable-linux-hw-accel: false
+          working-directory: source/Apk_agent_pro
+          script: bash "$GITHUB_WORKSPACE/.github/scripts/run_binder_tests.sh"
+
+      - name: Upload APKs and test evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: p1-memory-lab-complete-results
+          path: |
+            source/Apk_agent_pro/app/build/outputs/apk/debug/*.apk
+            source/Apk_agent_pro/memorytesttarget/build/outputs/apk/debug/*.apk
+            source/Apk_agent_pro/app/build/reports/tests/testDebugUnitTest/
+            source/Apk_agent_pro/app/build/reports/androidTests/connected/
+            source/Apk_agent_pro/app/build/outputs/androidTest-results/connected/
+            source/Apk_agent_pro/memory-target-build.log
+          if-no-files-found: warn
+          retention-days: 7

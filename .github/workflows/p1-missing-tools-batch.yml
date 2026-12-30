@@ -1,4 +1,4 @@
-name: P1 missing tools and Memory Lab integration (archive and DEX patch hardening)
+name: P1 missing tools and Memory Lab integration (archive idempotency fix)
 
 on:
   workflow_dispatch:

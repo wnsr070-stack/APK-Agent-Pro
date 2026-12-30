@@ -72,15 +72,17 @@ replace_once(engine, "                    val e = enum.nextElement()\n          
                     if (e.isDirectory) continue""", "val normalizedName", "archive-entry-audit")
 
 engine_data = engine.read_text(encoding="utf-8")
-collector_index = engine_data.find("val seenArchiveNames")
-anchor = "        val exportedCount = manifestComponents.count { it.exported }"
-target_index = engine_data.find(anchor, collector_index)
-if collector_index < 0 or target_index < 0:
-    if "val archiveSafety = com.example.domain.model.ArchiveSafetyReport(" in engine_data:
-        print("APK_ARCHIVE_AUDIT_ALREADY_APPLIED=archive-safety-evaluation")
-    else:
-        raise SystemExit("archive-safety-evaluation: no exported-component anchor after archive collectors")
+archive_safety_declarations = engine_data.count("val archiveSafety =")
+if archive_safety_declarations > 1:
+    raise SystemExit("archive-safety-evaluation: source already contains duplicate archiveSafety declarations")
+if archive_safety_declarations == 1:
+    print("APK_ARCHIVE_AUDIT_ALREADY_APPLIED=archive-safety-evaluation")
 else:
+    collector_index = engine_data.find("val seenArchiveNames")
+    anchor = "        val exportedCount = manifestComponents.count { it.exported }"
+    target_index = engine_data.find(anchor, collector_index)
+    if collector_index < 0 or target_index < 0:
+        raise SystemExit("archive-safety-evaluation: no exported-component anchor after archive collectors")
     new_evaluation = """        val archiveSafety = com.example.domain.model.ArchiveSafetyReport(
             duplicateEntries = duplicateArchiveNames.toList(),
             unsafePaths = unsafeArchivePaths.toList(),

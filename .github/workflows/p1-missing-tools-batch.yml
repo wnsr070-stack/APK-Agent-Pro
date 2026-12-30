@@ -1,4 +1,4 @@
-name: P1 missing tools and Memory Lab integration (source tree and idempotent patches restored)
+name: P1 missing tools and Memory Lab integration (archive audit patch hardened)
 
 on:
   workflow_dispatch:

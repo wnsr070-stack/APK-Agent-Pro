@@ -1,4 +1,4 @@
-name: P1 Memory Lab complete verification
+name: P1 missing tools and Memory Lab integration
 
 on:
   workflow_dispatch:
@@ -6,23 +6,27 @@ on:
     branches:
       - work/p0-memory-guest-safety
     paths:
-      - .github/workflows/p1-memory-lab-complete.yml
+      - .github/workflows/p1-missing-tools-batch.yml
       - .github/scripts/apply_memory_lab.py
       - .github/scripts/apply_memory_target_adapter.py
       - .github/scripts/apply_memory_target_app.py
       - .github/scripts/apply_p1_memory_target_ui.py
       - .github/scripts/apply_p1_memory_target_vm.py
       - .github/scripts/apply_p1_memory_target_hardening.py
-      - .github/scripts/run_binder_tests.sh
+      - .github/scripts/apply_apk_inspection.py
+      - .github/scripts/apply_apk_archive_audit.py
+      - .github/scripts/apply_dex_integrity_audit.py
+      - .github/scripts/apply_dex_merge.py
+      - .github/scripts/apply_p1_standalone_cleanup.py
       - Apk_agent_pro.zip
 
 permissions:
   contents: read
 
 jobs:
-  memory-target-tool:
+  integrate-and-verify:
     runs-on: ubuntu-latest
-    timeout-minutes: 45
+    timeout-minutes: 55
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
@@ -34,25 +38,28 @@ jobs:
           python3 .github/scripts/archive_safety.py --self-test
           python3 .github/scripts/archive_safety.py --archive Apk_agent_pro.zip --destination source
           test -f source/Apk_agent_pro/settings.gradle.kts
-          echo "MEMORY_TARGET_SOURCE_ARCHIVE_VALID=true"
+          echo "P1_CANONICAL_SOURCE_READY=true"
 
-      - name: Apply Memory Lab target tool and UI
+      - name: Apply Memory Lab completion and available APK analysis tools
         shell: bash
         run: |
           set -euo pipefail
           project=source/Apk_agent_pro
+          python3 .github/scripts/apply_p1_standalone_cleanup.py "$project"
           python3 .github/scripts/apply_memory_lab.py "$project"
           python3 .github/scripts/apply_memory_target_adapter.py "$project"
           python3 .github/scripts/apply_memory_target_app.py "$project"
-          echo "MEMORY_SANDBOX_SCREEN_SOURCE_CONTEXT_BEGIN"
-          grep -n -E -C 3 'guestAccessStatus|onRefreshDiagnostics|var editTarget|TabRow\(' "$project/app/src/main/java/com/example/ui/screens/MemorySandboxScreen.kt" || true
-          echo "MEMORY_SANDBOX_SCREEN_SOURCE_CONTEXT_END"
           python3 .github/scripts/apply_p1_memory_target_ui.py "$project"
           python3 .github/scripts/apply_p1_memory_target_vm.py "$project"
           python3 .github/scripts/apply_p1_memory_target_hardening.py "$project"
+          python3 .github/scripts/apply_apk_inspection.py "$project"
+          python3 .github/scripts/apply_apk_archive_audit.py "$project"
+          python3 .github/scripts/apply_dex_integrity_audit.py "$project"
+          python3 .github/scripts/apply_dex_merge.py "$project"
+          test -s "$project/app/src/main/java/com/example/engine/MemoryTargetAuditStore.kt"
           test -s "$project/app/src/main/java/com/example/engine/AndroidMemoryTargetIpcClient.kt"
-          test -s "$project/memorytesttarget/src/main/java/com/aistudio/apkagentpro/memorytarget/MemoryTestService.java"
-          echo "MEMORY_TARGET_UI_AND_IPC_INTEGRATION_APPLIED=true"
+          test -s "$project/app/src/main/java/com/example/engine/DexMergeEngine.kt"
+          echo "P1_MEMORY_LAB_AND_APK_TOOL_PATCHES_APPLIED=true"
 
       - name: Set up JDK 21
         uses: actions/setup-java@v4
@@ -60,12 +67,12 @@ jobs:
           distribution: temurin
           java-version: '21'
 
-      - name: Create ephemeral CI debug keystore
+      - name: Create ephemeral CI debug signing key
         working-directory: source/Apk_agent_pro
         shell: bash
         run: |
           set -euo pipefail
-          keytool -genkeypair -v -keystore debug.keystore -storepass android -alias androiddebugkey -keypass android -dname "CN=Android Debug,O=Android,C=US" -keyalg RSA -storetype JKS -keysize 2048 -validity 10000
+          keytool -genkeypair -v -keystore debug.keystore -storepass android -alias androiddebugkey -keypass android -dname "CN=Android Debug,O=Android,C=US" -keyalg RSA -keysize 2048 -validity 10000
           test -s debug.keystore
 
       - name: Install Android SDK build tools
@@ -82,7 +89,7 @@ jobs:
           test -x "$ANDROID_HOME/build-tools/35.0.0/zipalign"
           test -x "$ANDROID_HOME/build-tools/35.0.0/apksigner"
 
-      - name: Build both APKs and run complete unit tests
+      - name: Build APKs and run complete unit tests
         working-directory: source/Apk_agent_pro
         env:
           JAVA_TOOL_OPTIONS: -Drobolectric.dependency.repo.url=https://maven-central.storage-download.googleapis.com/maven2
@@ -90,33 +97,29 @@ jobs:
         run: |
           set -euo pipefail
           cat > ci-maven-mirror.init.gradle <<'EOF'
-          def centralMirror = uri('https://maven-central.storage-download.googleapis.com/maven2/')
-          def redirectCentralRepositories = { repositories ->
+          def mirror = uri('https://maven-central.storage-download.googleapis.com/maven2/')
+          def redirect = { repositories ->
             repositories.whenObjectAdded { repository ->
-              if (repository instanceof org.gradle.api.artifacts.repositories.MavenArtifactRepository &&
-                  repository.url.host == 'repo.maven.apache.org') {
+              if (repository instanceof org.gradle.api.artifacts.repositories.MavenArtifactRepository && repository.url.host == 'repo.maven.apache.org') {
                 println("CI_MAVEN_CENTRAL_MIRROR_REDIRECT=" + repository.name)
-                repository.url = centralMirror
+                repository.url = mirror
               }
             }
             repositories.each { repository ->
-              if (repository instanceof org.gradle.api.artifacts.repositories.MavenArtifactRepository &&
-                  repository.url.host == 'repo.maven.apache.org') {
+              if (repository instanceof org.gradle.api.artifacts.repositories.MavenArtifactRepository && repository.url.host == 'repo.maven.apache.org') {
                 println("CI_MAVEN_CENTRAL_MIRROR_REDIRECT=" + repository.name)
-                repository.url = centralMirror
+                repository.url = mirror
               }
             }
           }
           gradle.settingsEvaluated { settings ->
-            redirectCentralRepositories(settings.pluginManagement.repositories)
-            redirectCentralRepositories(settings.dependencyResolutionManagement.repositories)
+            redirect(settings.pluginManagement.repositories)
+            redirect(settings.dependencyResolutionManagement.repositories)
           }
-          gradle.beforeProject { project ->
-            redirectCentralRepositories(project.repositories)
-          }
+          gradle.beforeProject { project -> redirect(project.repositories) }
           EOF
           chmod +x gradlew
-          ./gradlew --no-daemon --no-configuration-cache --init-script ci-maven-mirror.init.gradle --warning-mode all :app:assembleDebug :memorytesttarget:assembleDebug :app:testDebugUnitTest 2>&1 | tee memory-target-build.log
+          ./gradlew --no-daemon --no-configuration-cache --init-script ci-maven-mirror.init.gradle --warning-mode all :app:assembleDebug :memorytesttarget:assembleDebug :app:testDebugUnitTest 2>&1 | tee p1-missing-tools-build.log
           APP=app/build/outputs/apk/debug/app-debug.apk
           TARGET=memorytesttarget/build/outputs/apk/debug/memorytesttarget-debug.apk
           test -s "$APP"
@@ -125,7 +128,7 @@ jobs:
           "$ANDROID_HOME/build-tools/35.0.0/zipalign" -c -v 4 "$TARGET"
           "$ANDROID_HOME/build-tools/35.0.0/apksigner" verify --verbose --print-certs "$APP"
           "$ANDROID_HOME/build-tools/35.0.0/apksigner" verify --verbose --print-certs "$TARGET"
-          echo "MEMORY_TARGET_BOTH_APKS_BUILT_AND_VERIFIED=true"
+          echo "P1_MISSING_TOOLS_BUILD_AND_UNIT_TESTS_PASS=true"
 
       - name: Enable and verify KVM
         shell: bash
@@ -136,12 +139,10 @@ jobs:
           sudo udevadm control --reload-rules
           sudo udevadm trigger --name-match=kvm
           sudo udevadm settle
-          test -r /dev/kvm && test -w /dev/kvm || { echo "::error::no access to /dev/kvm"; exit 1; }
-          ANDROID_HOME="${ANDROID_HOME:-/usr/local/lib/android/sdk}"
-          test -x "$ANDROID_HOME/emulator/emulator" || { echo "::error::emulator binary not found"; exit 1; }
-          "$ANDROID_HOME/emulator/emulator" -accel-check
+          test -r /dev/kvm && test -w /dev/kvm
+          "${ANDROID_HOME:-/usr/local/lib/android/sdk}/emulator/emulator" -accel-check
 
-      - name: Run separate-app Binder instrumentation tests on Android 13
+      - name: Run Android 13 separate-target Binder instrumentation tests
         uses: reactivecircus/android-emulator-runner@v2
         with:
           api-level: 33
@@ -157,13 +158,13 @@ jobs:
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: p1-memory-lab-complete-results
+          name: p1-missing-tools-and-memory-lab-results
           path: |
             source/Apk_agent_pro/app/build/outputs/apk/debug/*.apk
             source/Apk_agent_pro/memorytesttarget/build/outputs/apk/debug/*.apk
             source/Apk_agent_pro/app/build/reports/tests/testDebugUnitTest/
             source/Apk_agent_pro/app/build/reports/androidTests/connected/
             source/Apk_agent_pro/app/build/outputs/androidTest-results/connected/
-            source/Apk_agent_pro/memory-target-build.log
+            source/Apk_agent_pro/p1-missing-tools-build.log
           if-no-files-found: warn
           retention-days: 7

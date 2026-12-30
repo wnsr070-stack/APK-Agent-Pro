@@ -1,4 +1,4 @@
-name: P1 missing tools and Memory Lab integration (archive audit patch hardened)
+name: P1 missing tools and Memory Lab integration (archive and DEX patch hardening)
 
 on:
   workflow_dispatch:

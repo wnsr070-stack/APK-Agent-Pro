@@ -57,7 +57,25 @@ replace_once(engine, "        if (isDebuggable) {\n            issues.add(\"andr
             issues.add("Manifest exposes " + exportedCount + " exported component(s); review intent filters and access controls.")
         }""", "exported-component-review")
 
-replace_once(engine, "            skippedItems = skipped\n        )", "            skippedItems = skipped,\n            manifestComponents = manifestComponents\n        )", "report-component-assignment")
+assignment_candidates = [
+    "            skippedItems = skipped\\n        )",
+    "            skippedItems = skipped,\\n        )",
+]
+for assignment_anchor in assignment_candidates:
+    if engine.read_text(encoding="utf-8").count(assignment_anchor) == 1:
+        replace_once(
+            engine,
+            assignment_anchor,
+            "            skippedItems = skipped,\\n            manifestComponents = manifestComponents\\n        )",
+            "report-component-assignment"
+        )
+        break
+else:
+    current = engine.read_text(encoding="utf-8")
+    if "manifestComponents = manifestComponents" in current:
+        print("APK_INSPECTION_ALREADY_APPLIED=report-component-assignment")
+    else:
+        raise SystemExit("report-component-assignment: no supported constructor anchor found")
 
 replace_once(engine, "    internal fun parseDexHeader(fileName: String, header: ByteArray): DexInfo {", """    internal fun extractManifestComponents(
         pkgInfo: android.content.pm.PackageInfo

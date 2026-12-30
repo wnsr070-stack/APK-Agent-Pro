@@ -1,0 +1,414 @@
+name: P0 memory and guest safety # archive safety model import validated
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  validate-source:
+    name: Validate workflow and source build
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout source
+        uses: actions/checkout@v4
+
+      - name: Validate source archive
+        shell: bash
+        run: |
+          set -euo pipefail
+          python3 .github/scripts/archive_safety.py --archive Apk_agent_pro.zip --sanitize-generated
+          python3 .github/scripts/archive_safety.py --self-test
+          python3 .github/scripts/archive_safety.py --archive Apk_agent_pro.zip --destination source
+          test -f source/Apk_agent_pro/settings.gradle.kts
+          echo "SOURCE_ARCHIVE_VALID=true"
+
+      - name: Apply P0 safety and conversational source overrides
+        shell: bash
+        run: |
+          set -euo pipefail
+          project=source/Apk_agent_pro
+          markers=(
+            "app/src/main/java/com/example/engine/DexMergeEngine.kt|object DexMergeEngine"
+            "app/src/main/java/com/example/engine/MemoryTargetAdapter.kt|class AuthorizedMemoryTargetAdapter"
+            "memorytesttarget/src/main/java/com/aistudio/apkagentpro/memorytarget/MemoryTestService.java|class MemoryTestService"
+            "app/src/main/java/com/example/engine/AdaptivePatchGenerator.kt|data class PatchGenerationRequest"
+          )
+          present=0
+          for marker in "${markers[@]}"; do
+            file="${marker%%|*}"
+            text="${marker#*|}"
+            if [[ -f "$project/$file" ]] && grep -Fq "$text" "$project/$file"; then
+              present=$((present + 1))
+            fi
+          done
+          if [[ "$present" -eq "${#markers[@]}" ]]; then
+            echo "ALL_SOURCE_PATCHES_ALREADY_PERSISTED=true"
+            echo "SOURCE_PATCH_MARKERS_VERIFIED=$present"
+          elif [[ "$present" -ne 0 ]]; then
+            echo "SOURCE_PATCH_SET_PARTIAL=true"
+            echo "SOURCE_PATCH_MARKERS_PRESENT=$present/${#markers[@]}"
+            exit 1
+          else
+            echo "SOURCE_PATCH_SET_NOT_YET_PRESENT=true"
+            python3 .github/scripts/apply_source_overrides.py "$project"
+            python3 .github/scripts/apply_dex_merge.py "$project"
+            python3 .github/scripts/apply_memory_lab.py "$project"
+            python3 .github/scripts/apply_memory_target_adapter.py "$project"
+            python3 .github/scripts/apply_memory_target_app.py "$project"
+            python3 .github/scripts/apply_apk_repair.py "$project"
+            python3 .github/scripts/apply_apk_inspection.py "$project"
+            python3 .github/scripts/apply_apk_archive_audit.py "$project"
+            python3 .github/scripts/apply_dex_integrity_audit.py "$project"
+            python3 .github/scripts/apply_p1_memory_target_ui.py "$project"
+            python3 .github/scripts/apply_p1_memory_target_vm.py "$project"
+            python3 .github/scripts/apply_p1_adaptive_patch_planner.py "$project"
+          fi
+
+          # Run the idempotent P1 identity/audit hardening after the P0 source
+          # marker gate; the gate intentionally skips already-persisted P0 patches.
+          python3 .github/scripts/apply_p1_memory_target_hardening.py "$project"
+          python3 .github/scripts/apply_p0_approval_isolation.py "$project"
+          python3 .github/scripts/apply_p1_adaptive_patch_followup.py "$project"
+          python3 .github/scripts/apply_p1_execution_pipeline.py "$project"
+          python3 .github/scripts/apply_p1_standalone_cleanup.py "$project"
+
+      - name: Enforce exclusive P0 workflow session ownership
+        shell: bash
+        run: |
+          set -euo pipefail
+          python3 .github/scripts/apply_p0_session_isolation.py source/Apk_agent_pro
+
+      - name: Apply Robolectric runner to P0 approval control-plane tests
+        shell: bash
+        run: |
+          set -euo pipefail
+          python3 .github/scripts/apply_p0_robolectric_test_fix.py source/Apk_agent_pro
+
+      - name: Fix accepted decision result semantics in P0 approval gate
+        shell: bash
+        run: |
+          set -euo pipefail
+          python3 .github/scripts/apply_p0_decision_result_fix.py source/Apk_agent_pro
+          echo "P0_DECISION_RESULT_FIX_VERSION=2"
+
+      - name: Upload extracted source snapshot for P0 review
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: apk-agent-pro-source-review
+          path: source/Apk_agent_pro/
+          if-no-files-found: error
+          retention-days: 2
+
+      - name: Set up JDK 21
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+
+      - name: Create ephemeral Android debug keystore
+        shell: bash
+        working-directory: source/Apk_agent_pro
+        run: |
+          set -euo pipefail
+          if [[ ! -f debug.keystore ]]; then
+            keytool -genkeypair -v \
+              -keystore debug.keystore \
+              -storepass android \
+              -alias androiddebugkey \
+              -keypass android \
+              -dname "CN=Android Debug,O=Android,C=US" \
+              -keyalg RSA \
+              -storetype JKS \
+              -keysize 2048 \
+              -validity 10000
+          fi
+          keytool -list -keystore debug.keystore -storepass android -alias androiddebugkey
+          echo "DEBUG_KEYSTORE_READY=true"
+
+      - name: Install Android Build Tools
+        shell: bash
+        run: |
+          set -euo pipefail
+          export ANDROID_HOME="${ANDROID_HOME:-/usr/local/lib/android/sdk}"
+          SDKMANAGER="$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager"
+          test -x "$SDKMANAGER"
+          set +o pipefail
+          yes | "$SDKMANAGER" --licenses >/dev/null
+          set -o pipefail
+          # Install the emulator package before the KVM probe. The emulator
+          # runner action is invoked later, so checking its binary beforehand
+          # without installing this SDK package incorrectly reports KVM absent.
+          "$SDKMANAGER" --install "build-tools;35.0.0" "emulator" "platform-tools"
+          test -x "$ANDROID_HOME/build-tools/35.0.0/zipalign"
+          test -x "$ANDROID_HOME/build-tools/35.0.0/apksigner"
+          test -x "$ANDROID_HOME/emulator/emulator"
+          test -x "$ANDROID_HOME/platform-tools/adb"
+          # The Android emulator's QEMU binary links against PulseAudio.
+          # Minimal Ubuntu hosted images may not include the runtime library.
+          sudo apt-get update
+          sudo apt-get install -y libpulse0
+          ldconfig -p | grep -F "libpulse.so.0"
+          "$ANDROID_HOME/emulator/emulator" -version
+          echo "ANDROID_EMULATOR_PACKAGE_READY=true"
+          echo "ANDROID_PLATFORM_TOOLS_READY=true"
+
+      # Reuse resolved Gradle modules between CI runs to reduce repeated
+      # requests to public artifact repositories (including Maven Central).
+      - name: Cache Gradle dependencies
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.gradle/caches/modules-2
+            ~/.gradle/wrapper/dists
+          key: gradle-${{ runner.os }}-${{ hashFiles('Apk_agent_pro.zip') }}
+          restore-keys: |
+            gradle-${{ runner.os }}-
+
+      - name: Build and run unit tests
+        shell: bash
+        working-directory: source/Apk_agent_pro
+        env:
+          JAVA_TOOL_OPTIONS: -Drobolectric.dependency.repo.url=https://maven-central.storage-download.googleapis.com/maven2
+        run: |
+          set -euo pipefail
+          chmod +x gradlew
+          # Force both Android applications to use the exact same CI signing
+          # identity; signature-level Binder permissions require matching certs.
+          cat > ci-shared-debug-signing.init.gradle <<'EOF'
+          gradle.beforeProject { project ->
+            project.plugins.withId('com.android.application') {
+              def androidExtension = project.extensions.findByName('android')
+              if (androidExtension == null) {
+                throw new GradleException("Android application extension missing for " + project.path)
+              }
+              def shared = androidExtension.signingConfigs.findByName('ciSharedDebug')
+              if (shared == null) {
+                shared = androidExtension.signingConfigs.create('ciSharedDebug')
+              }
+              shared.storeFile = new File(project.rootProject.projectDir, 'debug.keystore')
+              shared.storePassword = 'android'
+              shared.keyAlias = 'androiddebugkey'
+              shared.keyPassword = 'android'
+              shared.storeType = 'JKS'
+              def debugType = androidExtension.buildTypes.findByName('debug')
+              if (debugType == null) {
+                throw new GradleException("Debug build type missing for " + project.path)
+              }
+              debugType.signingConfig = shared
+              println("CI_SHARED_DEBUG_SIGNING_CONFIGURED=" + project.path)
+            }
+          }
+
+          // Route Maven Central requests through Google's public GCS mirror.
+          // Maven Central began enforcing aggregate 429 rate limits; retrying
+          // the same endpoint harder can worsen throttling, so use a mirror
+          // and retain the Gradle module cache between CI runs instead.
+          def centralMirror = uri('https://maven-central.storage-download.googleapis.com/maven2/')
+          def redirectCentralRepositories = { repositories ->
+            repositories.whenObjectAdded { repository ->
+              if (repository instanceof org.gradle.api.artifacts.repositories.MavenArtifactRepository &&
+                  repository.url.host == 'repo.maven.apache.org') {
+                println("CI_MAVEN_CENTRAL_MIRROR_REDIRECT=" + repository.name)
+                repository.url = centralMirror
+              }
+            }
+            repositories.each { repository ->
+              if (repository instanceof org.gradle.api.artifacts.repositories.MavenArtifactRepository &&
+                  repository.url.host == 'repo.maven.apache.org') {
+                println("CI_MAVEN_CENTRAL_MIRROR_REDIRECT=" + repository.name)
+                repository.url = centralMirror
+              }
+            }
+          }
+
+          gradle.settingsEvaluated { settings ->
+            redirectCentralRepositories(settings.pluginManagement.repositories)
+            redirectCentralRepositories(settings.dependencyResolutionManagement.repositories)
+          }
+          gradle.beforeProject { project ->
+            redirectCentralRepositories(project.repositories)
+          }
+          EOF
+          # The AndroidUnitTest task currently exposes a non-serializable
+          # ArtifactCollection to Gradle's Configuration Cache. This is a
+          # cache-compatibility issue, distinct from dependency download errors.
+          # Disable Configuration Cache for CI validation until the Android
+          # Gradle Plugin task is compatible; keep normal Gradle dependency
+          # caching enabled via actions/cache above.
+          ./gradlew --no-daemon --no-configuration-cache --init-script ci-shared-debug-signing.init.gradle :app:assembleDebug :memorytesttarget:assembleDebug :app:testDebugUnitTest
+          APK="app/build/outputs/apk/debug/app-debug.apk"
+          TARGET_APK="memorytesttarget/build/outputs/apk/debug/memorytesttarget-debug.apk"
+          test -s "$APK"
+          test -s "$TARGET_APK"
+          ZIPALIGN="$ANDROID_HOME/build-tools/35.0.0/zipalign"
+          APKSIGNER="$ANDROID_HOME/build-tools/35.0.0/apksigner"
+          "$ZIPALIGN" -c -v 4 "$APK"
+          "$APKSIGNER" verify --verbose --print-certs "$APK" | tee app-signature.txt
+          "$ZIPALIGN" -c -v 4 "$TARGET_APK"
+          "$APKSIGNER" verify --verbose --print-certs "$TARGET_APK" | tee target-signature.txt
+          APP_CERT="$(sed -n 's/.*certificate SHA-256 digest: //p' app-signature.txt)"
+          TARGET_CERT="$(sed -n 's/.*certificate SHA-256 digest: //p' target-signature.txt)"
+          test -n "$APP_CERT"
+          test -n "$TARGET_CERT"
+          if [[ "$APP_CERT" != "$TARGET_CERT" ]]; then
+            echo "MEMORY_TARGET_SIGNING_CERT_MISMATCH=true"
+            echo "APP_CERT_SHA256=$APP_CERT"
+            echo "TARGET_CERT_SHA256=$TARGET_CERT"
+            exit 1
+          fi
+          echo "MEMORY_TARGET_SHARED_SIGNING_CERT_VERIFIED=true"
+          echo "APK_ZIPALIGN_VERIFIED=true"
+          echo "APK_SIGNATURE_VERIFIED=true"
+          echo "MEMORY_TARGET_APK_BUILT=true"
+
+      - name: Prepare robust emulator integration test script
+        shell: bash
+        working-directory: source/Apk_agent_pro
+        run: |
+          set -euo pipefail
+          cat > run-memory-target-emulator-tests.sh <<'BASH'
+          #!/usr/bin/env bash
+          set -euo pipefail
+          echo "MEMORY_TARGET_WAITING_FOR_BOOT=true"
+          adb wait-for-device
+          for attempt in $(seq 1 90); do
+            BOOT_COMPLETED="$(adb shell getprop sys.boot_completed 2>/dev/null | tr -d '\\r' || true)"
+            if [[ "$BOOT_COMPLETED" == "1" ]]; then
+              break
+            fi
+            sleep 2
+          done
+          test "$(adb shell getprop sys.boot_completed | tr -d '\\r')" = "1"
+          ANDROID_SDK="$(adb shell getprop ro.build.version.sdk | tr -d '\\r')"
+          echo "MEMORY_TARGET_ANDROID_API_LEVEL=$ANDROID_SDK"
+          if [[ "$ANDROID_SDK" != "33" ]]; then
+            echo "MEMORY_TARGET_ANDROID_API_LEVEL_MISMATCH: expected=33 actual=$ANDROID_SDK"
+            exit 1
+          fi
+          DEVICE_STATE="$(adb get-state)"
+          test "$DEVICE_STATE" = "device"
+          echo "MEMORY_TARGET_ANDROID_BOOT_COMPLETED=true"
+          echo "MEMORY_TARGET_ADB_DEVICE_STATE=$DEVICE_STATE"
+
+          adb install -r memorytesttarget/build/outputs/apk/debug/memorytesttarget-debug.apk
+          TARGET_PATH="$(adb shell pm path com.aistudio.apkagentpro.memorytarget)"
+          test -n "$TARGET_PATH"
+          echo "MEMORY_TARGET_INSTALLED_PATH=$TARGET_PATH"
+
+          AAPT="${ANDROID_HOME:-/usr/local/lib/android/sdk}/build-tools/35.0.0/aapt"
+          test -x "$AAPT"
+          AAPT_BADGING="$("$AAPT" dump badging app/build/outputs/apk/debug/app-debug.apk)"
+          APP_PACKAGE="$(printf '%s\n' "$AAPT_BADGING" | sed -n "s/^package: name='\\([^']*\\)'.*/\\1/p")"
+          test -n "$APP_PACKAGE"
+          echo "MEMORY_TARGET_MAIN_APP_PACKAGE=$APP_PACKAGE"
+
+          echo "MEMORY_TARGET_SERVICE_AND_PERMISSION_DECLARATION:"
+          TARGET_PACKAGE_DUMP="$(adb shell dumpsys package com.aistudio.apkagentpro.memorytarget 2>&1)"
+          grep -E -i "MemoryTestService|ACCESS_TEST_ENDPOINT|userId=|pkgFlags" <<<"$TARGET_PACKAGE_DUMP" || true
+
+          echo "MEMORY_TARGET_MAIN_APP_GRANTED_PERMISSIONS:"
+          MAIN_PACKAGE_DUMP="$(adb shell dumpsys package "$APP_PACKAGE" 2>&1)"
+          grep -A 8 -i "grantedPermissions" <<<"$MAIN_PACKAGE_DUMP" || true
+          echo "MEMORY_TARGET_PERMISSION_CHECK:"
+          adb shell pm check-permission com.aistudio.apkagentpro.memorytarget.permission.ACCESS_TEST_ENDPOINT "$APP_PACKAGE" || true
+
+          # Diagnostics are non-fatal; always run the real Binder/Messenger test.
+          ./gradlew --no-daemon --no-configuration-cache --init-script ci-shared-debug-signing.init.gradle connectedDebugAndroidTest
+
+          RESULTS_DIR="app/build/outputs/androidTest-results/connected/debug"
+          test -d "$RESULTS_DIR"
+          python3 - "$RESULTS_DIR" <<'PY'
+          import pathlib, sys, xml.etree.ElementTree as ET
+          root = pathlib.Path(sys.argv[1])
+          files = sorted(root.rglob("TEST-*.xml"))
+          if not files:
+              raise SystemExit("MEMORY_TARGET_ANDROID_TEST_XML_MISSING")
+          totals = {"tests": 0, "failures": 0, "errors": 0, "skipped": 0}
+          for path in files:
+              node = ET.parse(path).getroot()
+              for key in totals:
+                  totals[key] += int(node.attrib.get(key, "0"))
+          print("MEMORY_TARGET_ANDROID_TEST_TOTALS=" + repr(totals))
+          if totals["tests"] < 1 or totals["failures"] or totals["errors"]:
+              raise SystemExit("MEMORY_TARGET_ANDROID_TESTS_NOT_CLEAN")
+          PY
+          echo "MEMORY_TARGET_CROSS_APP_BINDER_TESTS_PASSED=true"
+          BASH
+          chmod +x run-memory-target-emulator-tests.sh
+
+      - name: Check KVM hardware acceleration
+        id: kvm-check
+        shell: bash
+        run: |
+          set -uo pipefail
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0660", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          if command -v udevadm >/dev/null 2>&1; then
+            sudo udevadm control --reload-rules || echo "KVM_UDEV_RELOAD_WARNING=true"
+            sudo udevadm trigger --name-match=kvm || echo "KVM_UDEV_TRIGGER_WARNING=true"
+          else
+            echo "KVM_UDEVADM_UNAVAILABLE=true"
+          fi
+
+          if [[ ! -e /dev/kvm ]]; then
+            echo "KVM_DEVICE_PRESENT=false"
+            echo "KVM_ACCELERATION_UNAVAILABLE: /dev/kvm was not created by the runner."
+            echo "kvm_available=false" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+
+          echo "KVM_DEVICE_PRESENT=true"
+          sudo chmod 0666 /dev/kvm || true
+          echo "KVM_DEVICE_PERMISSIONS=$(stat -c '%A %U:%G' /dev/kvm 2>&1 || true)"
+          if [[ ! -r /dev/kvm || ! -w /dev/kvm ]]; then
+            echo "KVM_ACCELERATION_UNAVAILABLE: /dev/kvm is not readable and writable."
+            echo "kvm_available=false" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+
+          if "$ANDROID_HOME/emulator/emulator" -accel-check; then
+            echo "ANDROID_EMULATOR_KVM_ACCELERATION_READY=true"
+            echo "kvm_available=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "KVM_ACCELERATION_UNAVAILABLE: emulator -accel-check failed."
+            echo "kvm_available=false" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Fail clearly when hardware acceleration is unavailable
+        if: steps.kvm-check.outputs.kvm_available != 'true'
+        shell: bash
+        run: |
+          echo "MEMORY_TARGET_CROSS_APP_BINDER_TESTS=NOT_RUN_KVM_UNAVAILABLE"
+          echo "::error::KVM is unavailable; refusing to report emulator integration as successful."
+          exit 1
+
+      - name: Create, boot, and test on one Android emulator session
+        if: steps.kvm-check.outputs.kvm_available == 'true'
+        uses: reactivecircus/android-emulator-runner@v2
+        timeout-minutes: 35
+        with:
+          api-level: 33
+          target: default
+          arch: x86_64
+          profile: pixel_2
+          avd-name: apk-agent-pro-api33-pixel2
+          force-avd-creation: true
+          disable-linux-hw-accel: false
+          emulator-options: -no-snapshot-save -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim
+          disable-animations: true
+          working-directory: source/Apk_agent_pro
+          script: bash ./run-memory-target-emulator-tests.sh
+
+      - name: Upload build outputs and reports
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: apk-agent-pro-p0-audit
+          path: |
+            source/Apk_agent_pro/app/build/outputs/apk/debug/*.apk
+            source/Apk_agent_pro/memorytesttarget/build/outputs/apk/debug/*.apk
+            source/Apk_agent_pro/app/build/reports/tests/testDebugUnitTest/
+          if-no-files-found: warn
+          retention-days: 7

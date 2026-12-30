@@ -1,0 +1,57 @@
+name: P1 canonical source review export
+
+on:
+  push:
+    branches:
+      - work/p0-memory-guest-safety
+    paths:
+      - .github/workflows/p1-source-review-export.yml
+
+permissions:
+  contents: read
+
+jobs:
+  export-source:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - name: Validate and safely extract canonical source
+        shell: bash
+        run: |
+          set -euo pipefail
+          python3 .github/scripts/archive_safety.py --self-test
+          python3 .github/scripts/archive_safety.py --archive Apk_agent_pro.zip --destination source
+          test -f source/Apk_agent_pro/settings.gradle.kts
+          python3 - <<'PY'
+          from pathlib import Path
+          import zipfile
+          source = Path("source")
+          output = Path("canonical-source-review.zip")
+          excluded = {"build", ".gradle", ".kotlin", ".git", ".idea", ".cxx", ".externalNativeBuild", "captures"}
+          excluded_files = {"debug.keystore", "local.properties"}
+          files = sorted(p for p in source.rglob("*") if p.is_file()
+                         and not any(part in excluded for part in p.relative_to(source).parts)
+                         and p.name not in excluded_files)
+          with zipfile.ZipFile(output, "w", zipfile.ZIP_DEFLATED, compresslevel=6) as archive:
+              for path in files:
+                  archive.write(path, path.relative_to(source).as_posix())
+          with zipfile.ZipFile(output) as archive:
+              bad = archive.testzip()
+              if bad:
+                  raise SystemExit("SOURCE_REVIEW_ARCHIVE_CORRUPT=" + bad)
+              names = archive.namelist()
+              required = ["Apk_agent_pro/settings.gradle.kts"]
+              missing = [name for name in required if name not in names]
+              if missing:
+                  raise SystemExit("SOURCE_REVIEW_REQUIRED_FILES_MISSING=" + ",".join(missing))
+          print("SOURCE_REVIEW_FILE_COUNT=" + str(len(files)))
+          print("SOURCE_REVIEW_ARCHIVE_BYTES=" + str(output.stat().st_size))
+          PY
+      - name: Upload canonical source for architecture review
+        uses: actions/upload-artifact@v4
+        with:
+          name: apk-agent-pro-canonical-source-review
+          path: canonical-source-review.zip
+          if-no-files-found: error
+          retention-days: 3

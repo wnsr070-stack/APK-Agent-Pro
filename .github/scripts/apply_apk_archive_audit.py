@@ -71,8 +71,17 @@ replace_once(engine, "                    val e = enum.nextElement()\n          
                     }
                     if (e.isDirectory) continue""", "val normalizedName", "archive-entry-audit")
 
-replace_once(engine, "        val exportedCount = manifestComponents.count { it.exported }",
-"""        val archiveSafety = com.example.domain.model.ArchiveSafetyReport(
+engine_data = engine.read_text(encoding="utf-8")
+collector_index = engine_data.find("val seenArchiveNames")
+anchor = "        val exportedCount = manifestComponents.count { it.exported }"
+target_index = engine_data.find(anchor, collector_index)
+if collector_index < 0 or target_index < 0:
+    if "val archiveSafety = com.example.domain.model.ArchiveSafetyReport(" in engine_data:
+        print("APK_ARCHIVE_AUDIT_ALREADY_APPLIED=archive-safety-evaluation")
+    else:
+        raise SystemExit("archive-safety-evaluation: no exported-component anchor after archive collectors")
+else:
+    new_evaluation = """        val archiveSafety = com.example.domain.model.ArchiveSafetyReport(
             duplicateEntries = duplicateArchiveNames.toList(),
             unsafePaths = unsafeArchivePaths.toList(),
             oversizedEntries = oversizedArchiveEntries.toList(),
@@ -89,7 +98,9 @@ replace_once(engine, "        val exportedCount = manifestComponents.count { it.
         if (extremeCompressionEntries.isNotEmpty()) issues.add("Archive contains entries with compression ratio above 200:1.")
         if (archiveSafetyEntryCount > 100_000) issues.add("Archive entry count exceeds the 100,000-entry safety limit.")
         if (totalUncompressedBytes > 1024L * 1024L * 1024L) issues.add("Archive declared uncompressed size exceeds 1 GiB.")
-        val exportedCount = manifestComponents.count { it.exported }""", "val archiveSafety = ArchiveSafetyReport", "archive-safety-evaluation")
+        val exportedCount = manifestComponents.count { it.exported }"""
+    engine.write_text(engine_data[:target_index] + new_evaluation + engine_data[target_index + len(anchor):], encoding="utf-8")
+    print("APK_ARCHIVE_AUDIT_PATCHED=archive-safety-evaluation")
 
 replace_once(engine, "            manifestComponents = manifestComponents\n        )",
 """            manifestComponents = manifestComponents,

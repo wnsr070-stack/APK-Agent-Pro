@@ -73,14 +73,20 @@ replace_once(engine, "                    val e = enum.nextElement()\n          
 
 engine_data = engine.read_text(encoding="utf-8")
 archive_safety_declarations = engine_data.count("val archiveSafety =")
+exported_count_anchor = "        val exportedCount = manifestComponents.count { it.exported }"
+exported_count_declarations = engine_data.count(exported_count_anchor)
+if exported_count_declarations != 1:
+    raise SystemExit(
+        "archive-safety-evaluation: expected exactly one exportedCount declaration before archive audit, found "
+        + str(exported_count_declarations)
+    )
 if archive_safety_declarations > 1:
     raise SystemExit("archive-safety-evaluation: source already contains duplicate archiveSafety declarations")
 if archive_safety_declarations == 1:
     print("APK_ARCHIVE_AUDIT_ALREADY_APPLIED=archive-safety-evaluation")
 else:
     collector_index = engine_data.find("val seenArchiveNames")
-    anchor = "        val exportedCount = manifestComponents.count { it.exported }"
-    target_index = engine_data.find(anchor, collector_index)
+    target_index = engine_data.find(exported_count_anchor, collector_index)
     if collector_index < 0 or target_index < 0:
         raise SystemExit("archive-safety-evaluation: no exported-component anchor after archive collectors")
     new_evaluation = """        val archiveSafety = com.example.domain.model.ArchiveSafetyReport(
@@ -100,9 +106,15 @@ else:
         if (extremeCompressionEntries.isNotEmpty()) issues.add("Archive contains entries with compression ratio above 200:1.")
         if (archiveSafetyEntryCount > 100_000) issues.add("Archive entry count exceeds the 100,000-entry safety limit.")
         if (totalUncompressedBytes > 1024L * 1024L * 1024L) issues.add("Archive declared uncompressed size exceeds 1 GiB.")
-        val exportedCount = manifestComponents.count { it.exported }"""
-    engine.write_text(engine_data[:target_index] + new_evaluation + engine_data[target_index + len(anchor):], encoding="utf-8")
+"""
+    engine.write_text(engine_data[:target_index] + new_evaluation + engine_data[target_index:], encoding="utf-8")
     print("APK_ARCHIVE_AUDIT_PATCHED=archive-safety-evaluation")
+    engine_data = engine.read_text(encoding="utf-8")
+    if engine_data.count(exported_count_anchor) != 1:
+        raise SystemExit("archive-safety-evaluation: exportedCount declaration count changed during insertion")
+    if engine_data.count("val archiveSafety =") != 1:
+        raise SystemExit("archive-safety-evaluation: archiveSafety declaration count is not exactly one")
+
 
 replace_once(engine, "            manifestComponents = manifestComponents\n        )",
 """            manifestComponents = manifestComponents,

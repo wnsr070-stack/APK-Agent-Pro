@@ -1,6 +1,7 @@
 name: P1 Kotlin warnings and Actions runtime cleanup
 
 on:
+  workflow_dispatch:
   push:
     branches:
       - work/p0-memory-guest-safety
@@ -9,7 +10,7 @@ on:
       - .github/scripts/apply_p1_warning_cleanup.py
 
 permissions:
-  contents: write
+  contents: read
 
 jobs:
   warning-cleanup:

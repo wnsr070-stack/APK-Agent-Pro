@@ -1,4 +1,4 @@
-name: P1 missing tools and Memory Lab integration
+name: P1 missing tools and Memory Lab integration (source tree restored)
 
 on:
   workflow_dispatch:
@@ -35,6 +35,8 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
+          test -s .github/scripts/archive_safety.py
+          test -s Apk_agent_pro.zip
           python3 .github/scripts/archive_safety.py --self-test
           python3 .github/scripts/archive_safety.py --archive Apk_agent_pro.zip --destination source
           test -f source/Apk_agent_pro/settings.gradle.kts

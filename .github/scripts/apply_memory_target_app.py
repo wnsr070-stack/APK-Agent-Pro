@@ -29,6 +29,19 @@ android {
         versionCode = 1
         versionName = "1.0.0"
     }
+    signingConfigs {
+        getByName("debug") {
+            storeFile = rootProject.file("debug.keystore")
+            storePassword = "android"
+            keyAlias = "androiddebugkey"
+            keyPassword = "android"
+        }
+    }
+    buildTypes {
+        getByName("debug") {
+            signingConfig = signingConfigs.getByName("debug")
+        }
+    }
     compileOptions {
         sourceCompatibility = JavaVersion.VERSION_11
         targetCompatibility = JavaVersion.VERSION_11
@@ -335,7 +348,7 @@ import org.junit.runner.RunWith
 
 @RunWith(AndroidJUnit4::class)
 class MemoryTargetIpcInstrumentedTest {
-    @Test fun readsWritesAndAuditsNamedValuesAcrossSeparateAppProcess() {
+    @Test fun readsAndWritesNamedValuesAcrossSeparateAppProcess() {
         val context = InstrumentationRegistry.getInstrumentation().targetContext
         val client = AndroidMemoryTargetIpcClient(context)
         val pm = context.packageManager

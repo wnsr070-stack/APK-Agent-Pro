@@ -244,7 +244,7 @@ replace_once(
 )
 replace_once(
     test,
-    '''    @Test fun readsWritesAndAuditsNamedValuesAcrossSeparateAppProcess() {''',
+    '''    @Test fun readsAndWritesNamedValuesAcrossSeparateAppProcess() {''',
     '''    @Test fun rejectsMismatchedTargetAndRegionIdentity() {
         val context = InstrumentationRegistry.getInstrumentation().targetContext
         val wrongTarget = AndroidMemoryTargetIpcClient(context, expectedTargetId = "wrong-target")
@@ -256,7 +256,7 @@ replace_once(
         finally { wrongRegion.disconnect() }
     }
 
-    @Test fun readsWritesAndAuditsNamedValuesAcrossSeparateAppProcess() {''',
+    @Test fun readsAndWritesNamedValuesAcrossSeparateAppProcess() {''',
     "negative target and region identity test"
 )
 

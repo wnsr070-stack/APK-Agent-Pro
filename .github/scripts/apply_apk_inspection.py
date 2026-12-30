@@ -77,30 +77,33 @@ else:
     else:
         raise SystemExit("report-component-assignment: no supported constructor anchor found")
 
-replace_once(engine, "    internal fun parseDexHeader(fileName: String, header: ByteArray): DexInfo {", """    internal fun extractManifestComponents(
-        pkgInfo: android.content.pm.PackageInfo
-    ): List<com.example.domain.model.ManifestComponentAnalysis> {
-        val result = mutableListOf<com.example.domain.model.ManifestComponentAnalysis>()
-        fun add(type: String, component: android.content.pm.ComponentInfo?, permission: String?) {
-            if (component == null) return
-            result.add(com.example.domain.model.ManifestComponentAnalysis(
-                componentType = type,
-                className = component.name.orEmpty(),
-                exported = component.exported,
-                enabled = component.enabled,
-                permission = permission,
-                processName = component.processName
-            ))
+if "internal fun extractManifestComponents(" in engine.read_text(encoding="utf-8"):
+    print("APK_INSPECTION_ALREADY_APPLIED=component-extraction-helper")
+else:
+    replace_once(engine, "    internal fun parseDexHeader(fileName: String, header: ByteArray): DexInfo {", """    internal fun extractManifestComponents(
+            pkgInfo: android.content.pm.PackageInfo
+        ): List<com.example.domain.model.ManifestComponentAnalysis> {
+            val result = mutableListOf<com.example.domain.model.ManifestComponentAnalysis>()
+            fun add(type: String, component: android.content.pm.ComponentInfo?, permission: String?) {
+                if (component == null) return
+                result.add(com.example.domain.model.ManifestComponentAnalysis(
+                    componentType = type,
+                    className = component.name.orEmpty(),
+                    exported = component.exported,
+                    enabled = component.enabled,
+                    permission = permission,
+                    processName = component.processName
+                ))
+            }
+            pkgInfo.activities.orEmpty().forEach { add("ACTIVITY", it, it.permission) }
+            pkgInfo.services.orEmpty().forEach { add("SERVICE", it, it.permission) }
+            pkgInfo.receivers.orEmpty().forEach { add("RECEIVER", it, it.permission) }
+            pkgInfo.providers.orEmpty().forEach { add("PROVIDER", it, it.readPermission ?: it.writePermission) }
+            return result.sortedWith(compareBy<com.example.domain.model.ManifestComponentAnalysis> { it.componentType }
+                .thenBy { it.className })
         }
-        pkgInfo.activities.orEmpty().forEach { add("ACTIVITY", it, it.permission) }
-        pkgInfo.services.orEmpty().forEach { add("SERVICE", it, it.permission) }
-        pkgInfo.receivers.orEmpty().forEach { add("RECEIVER", it, it.permission) }
-        pkgInfo.providers.orEmpty().forEach { add("PROVIDER", it, it.readPermission ?: it.writePermission) }
-        return result.sortedWith(compareBy<com.example.domain.model.ManifestComponentAnalysis> { it.componentType }
-            .thenBy { it.className })
-    }
-
-    internal fun parseDexHeader(fileName: String, header: ByteArray): DexInfo {""", "component-extraction-helper")
+    
+        internal fun parseDexHeader(fileName: String, header: ByteArray): DexInfo {""", "component-extraction-helper")
 
 replace_once(screen, "                // Honest Inspected vs Skipped breakdown", """                item {
                     WarmCard(modifier = Modifier.fillMaxWidth()) {

@@ -49,13 +49,17 @@ replace_once(engine, "            requestedPerms.forEach { perm ->\n            
                 inspected.add("Manifest Components (" + manifestComponents.size + ": " + counts + ")")
             }""", "component-extraction")
 
-replace_once(engine, "        if (isDebuggable) {\n            issues.add(\"android:debuggable is enabled (review before release).\")\n        }", """        if (isDebuggable) {
-            issues.add("android:debuggable is enabled (review before release).")
-        }
-        val exportedCount = manifestComponents.count { it.exported }
-        if (exportedCount > 0) {
-            issues.add("Manifest exposes " + exportedCount + " exported component(s); review intent filters and access controls.")
-        }""", "exported-component-review")
+engine_data = engine.read_text(encoding="utf-8")
+if "val exportedCount = manifestComponents.count { it.exported }" in engine_data:
+    print("APK_INSPECTION_ALREADY_APPLIED=exported-component-review")
+else:
+    replace_once(engine, "        if (isDebuggable) {\n            issues.add(\"android:debuggable is enabled (review before release).\")\n        }", """        if (isDebuggable) {
+                issues.add("android:debuggable is enabled (review before release).")
+            }
+            val exportedCount = manifestComponents.count { it.exported }
+            if (exportedCount > 0) {
+                issues.add("Manifest exposes " + exportedCount + " exported component(s); review intent filters and access controls.")
+            }""", "exported-component-review")
 
 assignment_candidates = [
     "            skippedItems = skipped\\n        )",
@@ -147,47 +151,51 @@ replace_once(screen, "                // Honest Inspected vs Skipped breakdown",
 
                 // Honest Inspected vs Skipped breakdown""", "manifest-components-ui")
 
-replace_once(tests, "    @Before\n    fun setup() {", """    @Test
-    fun manifestComponentInventoryPreservesTypeExportAndPermissionMetadata() {
-        val info = android.content.pm.PackageInfo().apply {
-            activities = arrayOf(android.content.pm.ActivityInfo().apply {
-                name = "com.sample.MainActivity"
-                exported = true
-                enabled = true
-                permission = "com.sample.OPEN"
-                processName = "com.sample"
-            })
-            services = arrayOf(android.content.pm.ServiceInfo().apply {
-                name = "com.sample.SyncService"
-                exported = false
-                enabled = true
-            })
-            receivers = arrayOf(android.content.pm.ActivityInfo().apply {
-                name = "com.sample.BootReceiver"
-                exported = true
-                enabled = false
-            })
-            providers = arrayOf(android.content.pm.ProviderInfo().apply {
-                name = "com.sample.DataProvider"
-                exported = false
-                enabled = true
-                readPermission = "com.sample.READ_DATA"
-            })
+test_data = tests.read_text(encoding="utf-8")
+if "fun manifestComponentInventoryPreservesTypeExportAndPermissionMetadata()" in test_data:
+    print("APK_INSPECTION_ALREADY_APPLIED=manifest-component-regression-test")
+else:
+    replace_once(tests, "    @Before\n    fun setup() {", """    @Test
+        fun manifestComponentInventoryPreservesTypeExportAndPermissionMetadata() {
+            val info = android.content.pm.PackageInfo().apply {
+                activities = arrayOf(android.content.pm.ActivityInfo().apply {
+                    name = "com.sample.MainActivity"
+                    exported = true
+                    enabled = true
+                    permission = "com.sample.OPEN"
+                    processName = "com.sample"
+                })
+                services = arrayOf(android.content.pm.ServiceInfo().apply {
+                    name = "com.sample.SyncService"
+                    exported = false
+                    enabled = true
+                })
+                receivers = arrayOf(android.content.pm.ActivityInfo().apply {
+                    name = "com.sample.BootReceiver"
+                    exported = true
+                    enabled = false
+                })
+                providers = arrayOf(android.content.pm.ProviderInfo().apply {
+                    name = "com.sample.DataProvider"
+                    exported = false
+                    enabled = true
+                    readPermission = "com.sample.READ_DATA"
+                })
+            }
+            val components = apkEngine.extractManifestComponents(info)
+            assertEquals(4, components.size)
+            assertEquals(listOf("ACTIVITY", "PROVIDER", "RECEIVER", "SERVICE"), components.map { it.componentType })
+            val activity = components.single { it.className == "com.sample.MainActivity" }
+            assertTrue(activity.exported)
+            assertEquals("com.sample.OPEN", activity.permission)
+            assertEquals("com.sample", activity.processName)
+            val receiver = components.single { it.componentType == "RECEIVER" }
+            assertTrue(receiver.exported)
+            assertFalse(receiver.enabled)
+            assertFalse(components.single { it.componentType == "PROVIDER" }.exported)
         }
-        val components = apkEngine.extractManifestComponents(info)
-        assertEquals(4, components.size)
-        assertEquals(listOf("ACTIVITY", "PROVIDER", "RECEIVER", "SERVICE"), components.map { it.componentType })
-        val activity = components.single { it.className == "com.sample.MainActivity" }
-        assertTrue(activity.exported)
-        assertEquals("com.sample.OPEN", activity.permission)
-        assertEquals("com.sample", activity.processName)
-        val receiver = components.single { it.componentType == "RECEIVER" }
-        assertTrue(receiver.exported)
-        assertFalse(receiver.enabled)
-        assertFalse(components.single { it.componentType == "PROVIDER" }.exported)
-    }
-
-    @Before
-    fun setup() {""", "manifest-component-regression-test")
+    
+        @Before
+        fun setup() {""", "manifest-component-regression-test")
 
 print("APK_STRUCTURED_MANIFEST_INSPECTION_APPLIED=true")

@@ -1,4 +1,5 @@
 name: P1 Stage 2 real Smali demo modification
+run-name: Stage 2 real Smali demo verification
 
 on:
   workflow_dispatch:

@@ -99,7 +99,7 @@ class Stage2RealSmaliDemoTest {
         assertTrue("Demo DEX inspection failed: ${inspection.error}", inspection.success)
         assertTrue(inspection.classes.any { it.descriptor == descriptor })
 
-        val temp = createTempDir(prefix = "stage2-real-smali-")
+        val temp = kotlin.io.path.createTempDirectory("stage2-real-smali-").toFile()
         try {
             val dex = File(temp, "classes.dex")
             ZipFile(source).use { zip ->

@@ -1,0 +1,28 @@
+<resources>
+    <string name="app_name">APK Agent Pro</string>
+    <string name="brand_title">APK Agent</string>
+    <string name="home_headline">ماذا نطوّر اليوم؟</string>
+    <string name="home_subtitle">اختر تطبيقاً واكتب ما تريده بكلامك العادي.</string>
+    <string name="home_pick_app">اختر تطبيقاً</string>
+    <string name="home_team_title">فريقك</string>
+    <string name="home_team_subtitle">ومكتبة المهارات</string>
+    <string name="home_recent">الأخيرة</string>
+    <string name="nav_home">الرئيسية</string>
+    <string name="nav_inspector">المستكشف</string>
+    <string name="nav_workspace">الوكلاء</string>
+    <string name="nav_tools">الأدوات</string>
+    <string name="nav_settings">الإعدادات</string>
+    <string name="team_screen_title">فريقك ومهاراته</string>
+    <string name="team_customize">تخصيص الشكل</string>
+    <string name="skills_library">مكتبة المهارات</string>
+    <string name="skill_new">مهارة جديدة</string>
+    <string name="skill_name">الاسم</string>
+    <string name="skill_when">متى تُستخدم؟</string>
+    <string name="skill_instructions">التعليمات</string>
+    <string name="skill_user_badge">من إضافتك</string>
+    <string name="action_save">حفظ</string>
+    <string name="action_cancel">إلغاء</string>
+    <string name="action_close">إغلاق</string>
+    <string name="action_back">رجوع</string>
+    <string name="action_copy_report">COPY REPORT</string>
+</resources>

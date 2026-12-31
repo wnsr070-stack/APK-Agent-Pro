@@ -1,0 +1,28 @@
+<resources>
+    <string name="app_name">APK Agent Pro</string>
+    <string name="brand_title">APK Agent</string>
+    <string name="home_headline">What are we building today?</string>
+    <string name="home_subtitle">Pick an app and describe what you want in plain words.</string>
+    <string name="home_pick_app">Pick an app</string>
+    <string name="home_team_title">Your Team</string>
+    <string name="home_team_subtitle">&amp; Skills Library</string>
+    <string name="home_recent">Recent</string>
+    <string name="nav_home">Home</string>
+    <string name="nav_inspector">Inspector</string>
+    <string name="nav_workspace">Agents</string>
+    <string name="nav_tools">Tools</string>
+    <string name="nav_settings">Settings</string>
+    <string name="team_screen_title">Your Team &amp; Skills</string>
+    <string name="team_customize">Customize look</string>
+    <string name="skills_library">Skills Library</string>
+    <string name="skill_new">New Skill</string>
+    <string name="skill_name">Name</string>
+    <string name="skill_when">When to use?</string>
+    <string name="skill_instructions">Instructions</string>
+    <string name="skill_user_badge">Added by you</string>
+    <string name="action_save">Save</string>
+    <string name="action_cancel">Cancel</string>
+    <string name="action_close">Close</string>
+    <string name="action_back">Back</string>
+    <string name="action_copy_report">COPY REPORT</string>
+</resources>

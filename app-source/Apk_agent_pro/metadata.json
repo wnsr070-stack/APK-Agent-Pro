@@ -1,0 +1,6 @@
+{
+  "name": "APK Agent Pro",
+  "description": "Multi-agent native Android toolkit for APK analysis, code inspection, safe editing, patches, memory sandbox testing, and project rebuilding.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <color name="espresso_primary">#FF1D1A15</color>
+    <color name="emerald_accent">#FF0E7C61</color>
+    <color name="warm_ivory_bg">#FFF7F5F0</color>
+    <color name="obsidian_bg">#FF131210</color>
+    <color name="black">#FF000000</color>
+    <color name="white">#FFFFFFFF</color>
+</resources>

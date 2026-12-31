@@ -1,0 +1,15 @@
+<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+    <permission
+        android:name="com.aistudio.apkagentpro.memorytarget.permission.ACCESS_TEST_ENDPOINT"
+        android:protectionLevel="signature" />
+    <application android:allowBackup="false" android:label="APK Agent Memory Test Target">
+        <service
+            android:name=".MemoryTestService"
+            android:exported="true"
+            android:permission="com.aistudio.apkagentpro.memorytarget.permission.ACCESS_TEST_ENDPOINT">
+            <intent-filter>
+                <action android:name="com.aistudio.apkagentpro.memorytarget.BIND_MEMORY_TEST" />
+            </intent-filter>
+        </service>
+    </application>
+</manifest>

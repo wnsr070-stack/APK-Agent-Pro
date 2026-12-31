@@ -1,7 +1,11 @@
 #!/usr/bin/env bash
 set -euo pipefail
 WORKSPACE="${GITHUB_WORKSPACE:-$(pwd)}"
-PROJECT="$WORKSPACE/source/Apk_agent_pro"
+PROJECT_INPUT="${APP_SOURCE_DIR:-source/Apk_agent_pro}"
+case "$PROJECT_INPUT" in
+  /*) PROJECT="$PROJECT_INPUT" ;;
+  *) PROJECT="$WORKSPACE/$PROJECT_INPUT" ;;
+esac
 cd "$PROJECT"
 ANDROID_HOME="${ANDROID_HOME:-/usr/local/lib/android/sdk}"
 TARGET_APK="memorytesttarget/build/outputs/apk/debug/memorytesttarget-debug.apk"

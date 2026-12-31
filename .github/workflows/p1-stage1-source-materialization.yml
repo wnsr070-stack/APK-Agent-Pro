@@ -1,0 +1,181 @@
+name: P1 Stage 1 canonical source materialization
+
+on:
+  workflow_dispatch:
+  push:
+    branches:
+      - work/p0-memory-guest-safety
+    paths:
+      - materialize_source.sh
+      - .github/workflows/p1-stage1-source-materialization.yml
+      - .github/scripts/archive_safety.py
+      - .github/scripts/run_binder_tests.sh
+      - .github/scripts/apply_memory_lab.py
+      - .github/scripts/apply_memory_target_adapter.py
+      - .github/scripts/apply_memory_target_app.py
+      - .github/scripts/apply_p1_memory_target_ui.py
+      - .github/scripts/apply_p1_memory_target_vm.py
+      - .github/scripts/apply_p1_memory_target_hardening.py
+      - .github/scripts/apply_apk_inspection.py
+      - .github/scripts/apply_apk_archive_audit.py
+      - .github/scripts/apply_dex_integrity_audit.py
+      - .github/scripts/apply_dex_merge.py
+      - .github/scripts/apply_p1_standalone_cleanup.py
+      - Apk_agent_pro.zip
+
+permissions:
+  contents: read
+
+jobs:
+  stage1-canonical-source:
+    runs-on: ubuntu-latest
+    timeout-minutes: 55
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Materialize and validate canonical app-source
+        shell: bash
+        run: |
+          set -euo pipefail
+          archive_before="$(sha256sum Apk_agent_pro.zip | awk '{print $1}')"
+          chmod +x materialize_source.sh
+          ./materialize_source.sh
+          ./materialize_source.sh
+          archive_after="$(sha256sum Apk_agent_pro.zip | awk '{print $1}')"
+          test "$archive_before" = "$archive_after"
+          test -s app-source/.source-archive.sha256
+          test -s app-source/Apk_agent_pro/settings.gradle.kts
+          test -s app-source/Apk_agent_pro/app/build.gradle.kts
+          echo "STAGE1_CANONICAL_SOURCE_READY=true"
+          echo "STAGE1_ORIGINAL_ARCHIVE_PRESERVED=true"
+          echo "STAGE1_SOURCE_ARCHIVE_SHA256=$archive_after"
+
+      - name: Apply existing verified P1 tool integrations
+        shell: bash
+        run: |
+          set -euo pipefail
+          project=app-source/Apk_agent_pro
+          python3 .github/scripts/apply_p1_standalone_cleanup.py "$project"
+          python3 .github/scripts/apply_memory_lab.py "$project"
+          python3 .github/scripts/apply_memory_target_adapter.py "$project"
+          python3 .github/scripts/apply_memory_target_app.py "$project"
+          python3 .github/scripts/apply_p1_memory_target_ui.py "$project"
+          python3 .github/scripts/apply_p1_memory_target_vm.py "$project"
+          python3 .github/scripts/apply_p1_memory_target_hardening.py "$project"
+          python3 .github/scripts/apply_apk_inspection.py "$project"
+          python3 .github/scripts/apply_apk_archive_audit.py "$project"
+          python3 .github/scripts/apply_dex_integrity_audit.py "$project"
+          python3 .github/scripts/apply_dex_merge.py "$project"
+          test -s "$project/app/src/main/java/com/example/engine/MemoryTargetAuditStore.kt"
+          test -s "$project/app/src/main/java/com/example/engine/AndroidMemoryTargetIpcClient.kt"
+          test -s "$project/app/src/main/java/com/example/engine/DexMergeEngine.kt"
+          echo "STAGE1_EXISTING_P1_INTEGRATIONS_APPLIED=true"
+
+      - name: Set up JDK 21
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+
+      - name: Create ephemeral CI debug signing key
+        working-directory: app-source/Apk_agent_pro
+        shell: bash
+        run: |
+          set -euo pipefail
+          keytool -genkeypair -v -keystore debug.keystore -storepass android -alias androiddebugkey -keypass android -dname "CN=Android Debug,O=Android,C=US" -keyalg RSA -keysize 2048 -validity 10000
+          test -s debug.keystore
+
+      - name: Install Android SDK build tools
+        shell: bash
+        run: |
+          set -euo pipefail
+          export ANDROID_HOME="${ANDROID_HOME:-/usr/local/lib/android/sdk}"
+          SDKMANAGER="$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager"
+          test -x "$SDKMANAGER"
+          set +o pipefail
+          yes | "$SDKMANAGER" --licenses >/dev/null
+          set -o pipefail
+          "$SDKMANAGER" --install "build-tools;35.0.0" "platform-tools" "emulator"
+          test -x "$ANDROID_HOME/build-tools/35.0.0/zipalign"
+          test -x "$ANDROID_HOME/build-tools/35.0.0/apksigner"
+
+      - name: Build APKs and run complete unit tests from app-source
+        working-directory: app-source/Apk_agent_pro
+        env:
+          JAVA_TOOL_OPTIONS: -Drobolectric.dependency.repo.url=https://maven-central.storage-download.googleapis.com/maven2
+        shell: bash
+        run: |
+          set -euo pipefail
+          cat > ci-maven-mirror.init.gradle <<'EOF'
+          def mirror = uri('https://maven-central.storage-download.googleapis.com/maven2/')
+          def redirect = { repositories ->
+            repositories.whenObjectAdded { repository ->
+              if (repository instanceof org.gradle.api.artifacts.repositories.MavenArtifactRepository && repository.url.host == 'repo.maven.apache.org') {
+                println("CI_MAVEN_CENTRAL_MIRROR_REDIRECT=" + repository.name)
+                repository.url = mirror
+              }
+            }
+            repositories.each { repository ->
+              if (repository instanceof org.gradle.api.artifacts.repositories.MavenArtifactRepository && repository.url.host == 'repo.maven.apache.org') {
+                println("CI_MAVEN_CENTRAL_MIRROR_REDIRECT=" + repository.name)
+                repository.url = mirror
+              }
+            }
+          }
+          gradle.settingsEvaluated { settings ->
+            redirect(settings.pluginManagement.repositories)
+            redirect(settings.dependencyResolutionManagement.repositories)
+          }
+          gradle.beforeProject { project -> redirect(project.repositories) }
+          EOF
+          chmod +x gradlew
+          ./gradlew --no-daemon --no-configuration-cache --init-script ci-maven-mirror.init.gradle --warning-mode all :app:assembleDebug :memorytesttarget:assembleDebug :app:testDebugUnitTest 2>&1 | tee stage1-canonical-source-build.log
+          APP=app/build/outputs/apk/debug/app-debug.apk
+          TARGET=memorytesttarget/build/outputs/apk/debug/memorytesttarget-debug.apk
+          test -s "$APP"
+          test -s "$TARGET"
+          "$ANDROID_HOME/build-tools/35.0.0/zipalign" -c -v 4 "$APP"
+          "$ANDROID_HOME/build-tools/35.0.0/zipalign" -c -v 4 "$TARGET"
+          "$ANDROID_HOME/build-tools/35.0.0/apksigner" verify --verbose --print-certs "$APP"
+          "$ANDROID_HOME/build-tools/35.0.0/apksigner" verify --verbose --print-certs "$TARGET"
+          echo "STAGE1_CANONICAL_SOURCE_BUILD_AND_UNIT_TESTS_PASS=true"
+
+      - name: Enable and verify KVM
+        shell: bash
+        run: |
+          set -euo pipefail
+          test -e /dev/kvm || { echo "::error::/dev/kvm missing on runner"; exit 1; }
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+          sudo udevadm settle
+          test -r /dev/kvm && test -w /dev/kvm
+          "$ANDROID_HOME/emulator/emulator" -accel-check
+
+      - name: Run Android 13 separate-target Binder instrumentation tests from app-source
+        uses: reactivecircus/android-emulator-runner@v2
+        with:
+          api-level: 33
+          arch: x86_64
+          target: google_apis
+          profile: pixel_2
+          disable-animations: true
+          disable-linux-hw-accel: false
+          working-directory: app-source/Apk_agent_pro
+          script: APP_SOURCE_DIR=app-source/Apk_agent_pro bash "$GITHUB_WORKSPACE/.github/scripts/run_binder_tests.sh"
+
+      - name: Upload canonical-source APKs and test evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: p1-stage1-canonical-source-results
+          path: |
+            app-source/Apk_agent_pro/app/build/outputs/apk/debug/*.apk
+            app-source/Apk_agent_pro/memorytesttarget/build/outputs/apk/debug/*.apk
+            app-source/Apk_agent_pro/app/build/reports/tests/testDebugUnitTest/
+            app-source/Apk_agent_pro/app/build/reports/androidTests/connected/
+            app-source/Apk_agent_pro/app/build/outputs/androidTest-results/connected/
+            app-source/Apk_agent_pro/stage1-canonical-source-build.log
+          if-no-files-found: warn
+          retention-days: 7

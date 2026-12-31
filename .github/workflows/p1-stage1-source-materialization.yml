@@ -22,6 +22,7 @@ on:
       - .github/scripts/apply_dex_merge.py
       - .github/scripts/apply_p1_standalone_cleanup.py
       - Apk_agent_pro.zip
+      - app-source/**
 
 permissions:
   contents: read
@@ -33,6 +34,25 @@ jobs:
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
+
+      - name: Verify committed app-source matches the preserved canonical archive
+        shell: bash
+        run: |
+          set -euo pipefail
+          archive="$GITHUB_WORKSPACE/Apk_agent_pro.zip"
+          committed="$GITHUB_WORKSPACE/app-source/Apk_agent_pro"
+          extracted="$RUNNER_TEMP/app-source-archive-check"
+          mkdir -p "$extracted"
+          python3 .github/scripts/archive_safety.py --archive "$archive" --destination "$extracted"
+          diff -qr "$extracted/Apk_agent_pro" "$committed"
+          archive_sha="$(sha256sum "$archive" | awk '{print $1}')"
+          marker_sha="$(tr -d '[:space:]' < "$GITHUB_WORKSPACE/app-source/.source-archive.sha256")"
+          test "$archive_sha" = "$marker_sha"
+          source_count="$(find "$committed" -type f | wc -l | tr -d ' ')"
+          test "$source_count" -eq 136
+          echo "STAGE1_COMMITTED_SOURCE_ARCHIVE_PARITY=true"
+          echo "STAGE1_COMMITTED_SOURCE_FILES=$source_count"
+          echo "STAGE1_COMMITTED_SOURCE_ARCHIVE_SHA256=$archive_sha"
 
       - name: Materialize and validate canonical app-source
         shell: bash

@@ -62,7 +62,6 @@ class MainActivity : Activity() {
         setContentView(TextView(this).apply {
             text = "STAGE2_ORIGINAL_TEXT"
             textSize = 24f
-            contentDescription = "STAGE2_ORIGINAL_TEXT"
         })
     }
 }
@@ -84,27 +83,39 @@ import java.security.MessageDigest
 import java.util.zip.ZipFile
 
 class Stage2RealSmaliDemoTest {
+    private val projectRoot: File =
+        generateSequence(File(System.getProperty("user.dir")!!).absoluteFile) { it.parentFile }
+            .first { File(it, "settings.gradle.kts").isFile }
+
+    private fun projectFile(path: String) = File(projectRoot, path)
+
     private fun sha256(file: File): String =
         MessageDigest.getInstance("SHA-256").digest(file.readBytes())
             .joinToString("") { "%02x".format(it) }
 
     @Test
     fun realDemoApk_isInspectedPatchedRebuiltSignedAndVerifiedWithoutChangingOriginal() {
-        val source = File("stage2demo/build/outputs/apk/debug/stage2demo-debug.apk")
+        val source = projectFile("stage2demo/build/outputs/apk/debug/stage2demo-debug.apk")
         assertTrue("Stage 2 demo APK was not built: ${source.absolutePath}", source.isFile)
         val originalHash = sha256(source)
         val descriptor = "Lcom/example/stage2demo/MainActivity;"
 
-        val inspection = DexSmaliEngine.inspectApkDex(source, "classes.dex", 100, 34)
-        assertTrue("Demo DEX inspection failed: ${inspection.error}", inspection.success)
-        assertTrue(inspection.classes.any { it.descriptor == descriptor })
-
         val temp = kotlin.io.path.createTempDirectory("stage2-real-smali-").toFile()
         try {
-            val dex = File(temp, "classes.dex")
+            val dexNames = ZipFile(source).use { zip ->
+                zip.entries().asSequence().map { it.name }
+                    .filter { Regex("classes[0-9]*[.]dex").matches(it) }.toList()
+            }
+            val matchingDexNames = dexNames.filter { dexName ->
+                val inspection = DexSmaliEngine.inspectApkDex(source, dexName, Int.MAX_VALUE, 34)
+                assertTrue("DEX inspection failed for $dexName: ${inspection.error}", inspection.success)
+                inspection.classes.any { it.descriptor == descriptor }
+            }
+            assertEquals("Expected exactly one DEX owner for $descriptor", 1, matchingDexNames.size)
+            val dexName = matchingDexNames.single()
+            val dex = File(temp, dexName)
             ZipFile(source).use { zip ->
-                val entry = zip.getEntry("classes.dex") ?: error("Demo APK does not contain classes.dex")
-                zip.getInputStream(entry).use { input ->
+                zip.getInputStream(zip.getEntry(dexName)).use { input ->
                     dex.outputStream().use { output -> input.copyTo(output) }
                 }
             }
@@ -121,15 +132,15 @@ class Stage2RealSmaliDemoTest {
             assertTrue("Modified Smali assembly failed: ${assembled.error}", assembled.success)
 
             val merged = DexMergeEngine.mergeDexEntries(
-                source, mapOf("classes.dex" to replacementDex.readBytes()), 34
+                source, mapOf(dexName to replacementDex.readBytes()), 34
             )
-            assertEquals(setOf("classes.dex"), merged.keys)
+            assertEquals(setOf(dexName), merged.keys)
             val output = File(temp, "stage2demo-patched.apk")
             val signed = ApkSigningEngine.repackAndSignApk(
                 sourceApk = source,
                 outputApk = output,
                 entryReplacements = merged,
-                keystoreFile = File("debug.keystore"),
+                keystoreFile = projectFile("debug.keystore"),
                 storePassword = "android".toCharArray(),
                 keyAlias = "androiddebugkey",
                 keyPassword = "android".toCharArray()
@@ -139,9 +150,9 @@ class Stage2RealSmaliDemoTest {
             assertTrue("Modified APK signature invalid", ApkSigningEngine.verifyApkSignature(output).isVerified)
             assertEquals("Original demo APK was modified", originalHash, sha256(source))
 
-            val patchedDex = File(temp, "patched-classes.dex")
+            val patchedDex = File(temp, "patched-${dexName}")
             ZipFile(output).use { zip ->
-                zip.getInputStream(zip.getEntry("classes.dex")).use { input ->
+                zip.getInputStream(zip.getEntry(dexName)).use { input ->
                     patchedDex.outputStream().use { out -> input.copyTo(out) }
                 }
             }
@@ -150,12 +161,13 @@ class Stage2RealSmaliDemoTest {
             assertTrue(after.smaliCode.contains("STAGE2_PATCHED_TEXT"))
             assertFalse(after.smaliCode.contains("STAGE2_ORIGINAL_TEXT"))
 
-            val evidence = File("app/build/stage2-evidence").apply { mkdirs() }
+            val evidence = projectFile("app/build/stage2-evidence").apply { mkdirs() }
             source.copyTo(File(evidence, "stage2demo-original.apk"), overwrite = true)
             output.copyTo(File(evidence, "stage2demo-patched.apk"), overwrite = true)
             File(evidence, "stage2-smali-report.txt").writeText(
                 "STAGE2_REAL_DEMO_PATCH=true\n" +
                 "TARGET_CLASS=$descriptor\n" +
+                "TARGET_DEX=$dexName\n" +
                 "ORIGINAL_APK_SHA256=$originalHash\n" +
                 "PATCHED_APK_SHA256=${sha256(output)}\n" +
                 "ORIGINAL_PRESERVED=${sha256(source) == originalHash}\n" +
@@ -167,5 +179,5 @@ class Stage2RealSmaliDemoTest {
         }
     }
 }
-''')
+'''))
 print("STAGE2_DEMO_AND_REAL_SMALI_TEST_PREPARED")

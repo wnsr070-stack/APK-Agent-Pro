@@ -37,7 +37,8 @@ jobs:
           set +o pipefail
           yes | "$SDKMANAGER" --licenses >/dev/null
           set -o pipefail
-          "$SDKMANAGER" --install "build-tools;35.0.0" "platform-tools" "emulator"
+          "$SDKMANAGER" --install "build-tools;35.0.0" "platforms;android-37" "platform-tools" "emulator"
+          test -d "$ANDROID_HOME/platforms/android-37"
           test -x "$ANDROID_HOME/build-tools/35.0.0/apksigner"
 
       - name: Materialize canonical source and apply verified P1 integrations
@@ -74,6 +75,23 @@ jobs:
           ./gradlew --no-daemon --no-configuration-cache --warning-mode all :stage2demo:assembleDebug
           test -s stage2demo/build/outputs/apk/debug/stage2demo-debug.apk
 
+      - name: Verify KVM acceleration is available
+        shell: bash
+        run: |
+          set -euo pipefail
+          test -e /dev/kvm
+          sudo chmod a+rw /dev/kvm
+          test -r /dev/kvm && test -w /dev/kvm
+          emulator -accel-check
+
+      - name: Build APK-Agent-Pro debug APK for signing-engine tests
+        working-directory: app-source/Apk_agent_pro
+        shell: bash
+        run: |
+          set -euo pipefail
+          ./gradlew --no-daemon --no-configuration-cache --warning-mode all :app:assembleDebug
+          test -s app/build/outputs/apk/debug/app-debug.apk
+
       - name: Run APK-Agent-Pro real Smali modification test
         working-directory: app-source/Apk_agent_pro
         env:
@@ -99,21 +117,7 @@ jobs:
           disable-linux-hw-accel: false
           working-directory: app-source/Apk_agent_pro
           script: |
-            set -euo pipefail
-            PKG=com.example.stage2demo
-            adb install -r app/build/stage2-evidence/stage2demo-original.apk
-            adb shell am start -W -n "$PKG/.MainActivity"
-            sleep 2
-            adb shell uiautomator dump /sdcard/stage2-original.xml >/dev/null
-            adb shell cat /sdcard/stage2-original.xml | grep -F "STAGE2_ORIGINAL_TEXT"
-            adb install -r app/build/stage2-evidence/stage2demo-patched.apk
-            adb shell am force-stop "$PKG"
-            adb shell am start -W -n "$PKG/.MainActivity"
-            sleep 2
-            adb shell uiautomator dump /sdcard/stage2-patched.xml >/dev/null
-            adb shell cat /sdcard/stage2-patched.xml | grep -F "STAGE2_PATCHED_TEXT"
-            adb shell cat /sdcard/stage2-patched.xml | grep -v "STAGE2_ORIGINAL_TEXT"
-            echo "STAGE2_ORIGINAL_AND_PATCHED_DEMO_VISIBLE_TEXT_VERIFIED=true"
+            bash "$GITHUB_WORKSPACE/.github/scripts/run_stage2_emulator.sh"
 
       - name: Upload Stage 2 APKs, Smali diff, and test evidence
         if: always()

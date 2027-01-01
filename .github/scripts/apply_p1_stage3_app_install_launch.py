@@ -24,6 +24,7 @@ test_source = """package com.example
 import android.content.Intent
 import android.net.Uri
 import android.content.pm.PackageManager
+import android.os.Build
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import com.example.engine.ApkInstallLaunchEngine
@@ -65,7 +66,12 @@ class ApkInstallLaunchInstrumentedTest {
     @Test
     fun installPermissionIsDeclaredForTheUserApprovedFlow() {
         val context = InstrumentationRegistry.getInstrumentation().targetContext
-        val info = context.packageManager.getPackageInfo(context.packageName, PackageManager.GET_PERMISSIONS)
+        val info = if (Build.VERSION.SDK_INT >= 33) {
+            context.packageManager.getPackageInfo(context.packageName, PackageManager.PackageInfoFlags.of(PackageManager.GET_PERMISSIONS.toLong()))
+        } else {
+            @Suppress("DEPRECATION")
+            context.packageManager.getPackageInfo(context.packageName, PackageManager.GET_PERMISSIONS)
+        }
         assertTrue(info.requestedPermissions.orEmpty().contains(android.Manifest.permission.REQUEST_INSTALL_PACKAGES))
     }
 }
@@ -298,4 +304,5 @@ class ApkInstallLaunchEngine(private val context: Context) {
 }
 """, encoding="utf-8")
 test_file.write_text(test_source, encoding="utf-8")
+print("STAGE3_APP_INSTALL_LAUNCH_PATCH_VERSION=2")
 print("STAGE3_APP_INSTALL_LAUNCH_PATCH_APPLIED=true")

@@ -9,7 +9,7 @@ on:
     paths:
       - .github/workflows/p1-stage3-android-install-launch-identity.yml
       - .github/scripts/run_stage3_emulator.sh
-      - app-source/Apk_agent_pro/app/src/**
+      - .github/scripts/apply_p1_stage3_app_install_launch.py
 
 permissions:
   contents: read
@@ -49,6 +49,7 @@ jobs:
           chmod +x materialize_source.sh
           ./materialize_source.sh
           ./materialize_source.sh
+          python3 "$GITHUB_WORKSPACE/.github/scripts/apply_p1_stage3_app_install_launch.py" "$GITHUB_WORKSPACE/app-source/Apk_agent_pro"
           (
             cd app-source/Apk_agent_pro
             keytool -genkeypair -noprompt -keystore debug.keystore -storepass android \

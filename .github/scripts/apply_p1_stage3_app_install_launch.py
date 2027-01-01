@@ -30,6 +30,9 @@ def replace_once(path, old, new, label):
         raise SystemExit(f"{label}: expected exactly one anchor, found {count}")
     path.write_text(value.replace(old, new, 1), encoding="utf-8")
 
+replace_once(main, "import android.net.Uri\n",
+             "import android.net.Uri\nimport android.app.Activity\nimport android.content.Intent\nimport android.provider.Settings\n",
+             "Stage3 Android install imports")
 replace_once(main, "import androidx.compose.ui.Modifier\n",
              "import androidx.compose.ui.Modifier\nimport androidx.compose.ui.platform.LocalContext\n",
              "Stage3 Compose context import")
@@ -63,7 +66,7 @@ replace_once(main,
                             val uri = viewModel.selectedInstallUri
                             if (uri != null) {
                                 if (android.os.Build.VERSION.SDK_INT >= 26 && !context.packageManager.canRequestPackageInstalls()) {
-                                    context.startActivity(Intent(Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES, Uri.parse("package:\${context.packageName}")))
+                                    context.startActivity(Intent(Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES, Uri.parse("package:${context.packageName}")))
                                 } else installResult.launch(viewModel.createInstallIntent(uri))
                             }
                         },
@@ -130,10 +133,10 @@ replace_once(screen,
                 WarmCard(cornerRadius = 16.dp, modifier = Modifier.fillMaxWidth()) {
                     Column(modifier = Modifier.fillMaxWidth().padding(14.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                         Text(if (isAr) "هوية ملف APK" else "APK file identity", style = MaterialTheme.typography.titleSmall)
-                        Text("Package: \${identity.packageName ?: "—"}", style = MaterialTheme.typography.bodySmall)
-                        Text("Version: \${identity.versionName ?: "—"} (\${identity.versionCode ?: "—"})", style = MaterialTheme.typography.bodySmall)
-                        Text("APK SHA-256: \${identity.apkSha256 ?: "—"}", style = MaterialTheme.typography.labelSmall)
-                        Text("Signer SHA-256: \${identity.signerSha256 ?: "—"}", style = MaterialTheme.typography.labelSmall)
+                        Text("Package: ${identity.packageName ?: "—"}", style = MaterialTheme.typography.bodySmall)
+                        Text("Version: ${identity.versionName ?: "—"} (${identity.versionCode ?: "—"})", style = MaterialTheme.typography.bodySmall)
+                        Text("APK SHA-256: ${identity.apkSha256 ?: "—"}", style = MaterialTheme.typography.labelSmall)
+                        Text("Signer SHA-256: ${identity.signerSha256 ?: "—"}", style = MaterialTheme.typography.labelSmall)
                         if (identity.error == null) Button(onClick = onInstallSelectedApk, modifier = Modifier.fillMaxWidth()) { Text(if (isAr) "متابعة إلى تأكيد Android" else "Continue to Android confirmation") }
                     }
                 }
@@ -200,7 +203,7 @@ class ApkInstallLaunchEngine(private val context: Context) {
                 file.delete()
             }
         } catch (error: Exception) {
-            ApkIdentityReport(error = "APK inspection failed: \${error.javaClass.simpleName}: \${error.message ?: "no detail"}")
+            ApkIdentityReport(error = "APK inspection failed: ${error.javaClass.simpleName}: ${error.message ?: "no detail"}")
         }
     }
 
@@ -218,7 +221,7 @@ class ApkInstallLaunchEngine(private val context: Context) {
             context.startActivity(intent)
             "Launch intent dispatched for $packageName"
         } catch (error: Exception) {
-            "Launch failed for $packageName: \${error.javaClass.simpleName}: \${error.message ?: "no detail"}"
+            "Launch failed for $packageName: ${error.javaClass.simpleName}: ${error.message ?: "no detail"}"
         }
     }
 

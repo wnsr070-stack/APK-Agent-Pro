@@ -17,7 +17,7 @@ class ApkInstallLaunchEngine(private val context: Context) {
                 val input = context.contentResolver.openInputStream(uri) ?: return ApkIdentityReport(error = "Unable to read selected APK URI")
                 input.use { source -> file.outputStream().use { target -> source.copyTo(target) } }
                 val flags = if (Build.VERSION.SDK_INT >= 28) PackageManager.GET_SIGNING_CERTIFICATES else PackageManager.GET_SIGNATURES
-                val info = if (Build.VERSION.SDK_INT >= 33) context.packageManager.getPackageArchiveInfo(file.absolutePath, PackageManager.PackageInfoFlags.of(flags.toLong())) else context.packageManager.getPackageArchiveInfo(file.absolutePath, flags)
+                val info = (if (Build.VERSION.SDK_INT >= 33) context.packageManager.getPackageArchiveInfo(file.absolutePath, PackageManager.PackageInfoFlags.of(flags.toLong())) else context.packageManager.getPackageArchiveInfo(file.absolutePath, flags))
                     ?: return ApkIdentityReport(error = "Android could not parse this APK")
                 val signer = if (Build.VERSION.SDK_INT >= 28) info.signingInfo?.apkContentsSigners?.firstOrNull()?.toByteArray() else info.signatures?.firstOrNull()?.toByteArray()
                 val version = if (Build.VERSION.SDK_INT >= 28) info.longVersionCode else @Suppress("DEPRECATION") info.versionCode.toLong()

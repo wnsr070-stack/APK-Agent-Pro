@@ -179,5 +179,5 @@ class Stage2RealSmaliDemoTest {
         }
     }
 }
-'''))
+''')
 print("STAGE2_DEMO_AND_REAL_SMALI_TEST_PREPARED")

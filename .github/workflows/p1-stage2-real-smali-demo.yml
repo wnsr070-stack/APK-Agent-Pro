@@ -37,8 +37,8 @@ jobs:
           set +o pipefail
           yes | "$SDKMANAGER" --licenses >/dev/null
           set -o pipefail
-          "$SDKMANAGER" --install "build-tools;35.0.0" "platforms;android-37" "platform-tools" "emulator"
-          test -d "$ANDROID_HOME/platforms/android-37"
+          "$SDKMANAGER" --install "build-tools;35.0.0" "platforms;android-37.0" "platform-tools" "emulator"
+          test -d "$ANDROID_HOME/platforms/android-37.0"
           test -x "$ANDROID_HOME/build-tools/35.0.0/apksigner"
 
       - name: Materialize canonical source and apply verified P1 integrations
@@ -82,7 +82,7 @@ jobs:
           test -e /dev/kvm
           sudo chmod a+rw /dev/kvm
           test -r /dev/kvm && test -w /dev/kvm
-          emulator -accel-check
+          "${ANDROID_HOME:-/usr/local/lib/android/sdk}/emulator/emulator" -accel-check
 
       - name: Build APK-Agent-Pro debug APK for signing-engine tests
         working-directory: app-source/Apk_agent_pro

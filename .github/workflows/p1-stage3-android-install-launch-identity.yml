@@ -49,6 +49,18 @@ jobs:
           chmod +x materialize_source.sh
           ./materialize_source.sh
           ./materialize_source.sh
+          project=app-source/Apk_agent_pro
+          python3 .github/scripts/apply_p1_standalone_cleanup.py "$project"
+          python3 .github/scripts/apply_memory_lab.py "$project"
+          python3 .github/scripts/apply_memory_target_adapter.py "$project"
+          python3 .github/scripts/apply_memory_target_app.py "$project"
+          python3 .github/scripts/apply_p1_memory_target_ui.py "$project"
+          python3 .github/scripts/apply_p1_memory_target_vm.py "$project"
+          python3 .github/scripts/apply_p1_memory_target_hardening.py "$project"
+          python3 .github/scripts/apply_apk_inspection.py "$project"
+          python3 .github/scripts/apply_apk_archive_audit.py "$project"
+          python3 .github/scripts/apply_dex_integrity_audit.py "$project"
+          python3 .github/scripts/apply_dex_merge.py "$project"
           python3 "$GITHUB_WORKSPACE/.github/scripts/apply_p1_stage3_app_install_launch.py" "$GITHUB_WORKSPACE/app-source/Apk_agent_pro"
           (
             cd app-source/Apk_agent_pro
@@ -63,12 +75,36 @@ jobs:
           test -s stage2demo/build/outputs/apk/debug/stage2demo-debug.apk
 
       - name: Build app and run unit tests for in-app APK install and launch
+        working-directory: app-source/Apk_agent_pro
+        env:
+          JAVA_TOOL_OPTIONS: -Drobolectric.dependency.repo.url=https://maven-central.storage-download.googleapis.com/maven2
         shell: bash
         run: |
           set -euo pipefail
-          cd app-source/Apk_agent_pro
+          cat > ci-maven-mirror.init.gradle <<'EOF'
+          def mirror = uri('https://maven-central.storage-download.googleapis.com/maven2/')
+          def redirect = { repositories ->
+            repositories.whenObjectAdded { repository ->
+              if (repository instanceof org.gradle.api.artifacts.repositories.MavenArtifactRepository && repository.url.host == 'repo.maven.apache.org') {
+                println("CI_MAVEN_CENTRAL_MIRROR_REDIRECT=" + repository.name)
+                repository.url = mirror
+              }
+            }
+            repositories.each { repository ->
+              if (repository instanceof org.gradle.api.artifacts.repositories.MavenArtifactRepository && repository.url.host == 'repo.maven.apache.org') {
+                println("CI_MAVEN_CENTRAL_MIRROR_REDIRECT=" + repository.name)
+                repository.url = mirror
+              }
+            }
+          }
+          gradle.settingsEvaluated { settings ->
+            redirect(settings.pluginManagement.repositories)
+            redirect(settings.dependencyResolutionManagement.repositories)
+          }
+          gradle.beforeProject { project -> redirect(project.repositories) }
+          EOF
           chmod +x gradlew
-          ./gradlew --no-daemon --no-configuration-cache --warning-mode all :app:assembleDebug :app:testDebugUnitTest :app:assembleDebugAndroidTest
+          ./gradlew --no-daemon --no-configuration-cache --init-script ci-maven-mirror.init.gradle --warning-mode all :app:assembleDebug :app:testDebugUnitTest :app:assembleDebugAndroidTest
           test -s app/build/outputs/apk/debug/app-debug.apk
           test -s app/build/outputs/apk/androidTest/debug/app-debug-androidTest.apk
 

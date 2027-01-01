@@ -1,13 +1,13 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-APK="\${1:?usage: run_stage3_emulator.sh <apk>}"
-OUT="\${2:-app/build/stage3-evidence}"
+APK="${1:?usage: run_stage3_emulator.sh <apk>}"
+OUT="${2:-app/build/stage3-evidence}"
 PKG="com.example.stage2demo"
 mkdir -p "$OUT"
 test -s "$APK"
 
-SDK="\${ANDROID_HOME:-/usr/local/lib/android/sdk}"
+SDK="${ANDROID_HOME:-/usr/local/lib/android/sdk}"
 APKSIGNER="$SDK/build-tools/35.0.0/apksigner"
 AAPT="$SDK/build-tools/35.0.0/aapt"
 test -x "$APKSIGNER"

@@ -31,7 +31,7 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          export ANDROID_HOME="\${ANDROID_HOME:-/usr/local/lib/android/sdk}"
+          export ANDROID_HOME="${ANDROID_HOME:-/usr/local/lib/android/sdk}"
           SDKMANAGER="$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager"
           test -x "$SDKMANAGER"
           set +o pipefail
@@ -48,7 +48,6 @@ jobs:
           chmod +x materialize_source.sh
           ./materialize_source.sh
           ./materialize_source.sh
-          chmod +x gradlew
           (
             cd app-source/Apk_agent_pro
             keytool -genkeypair -noprompt -keystore debug.keystore -storepass android \
@@ -57,6 +56,7 @@ jobs:
           )
           python3 .github/scripts/prepare_stage2_demo.py
           cd app-source/Apk_agent_pro
+          chmod +x gradlew
           ./gradlew --no-daemon --no-configuration-cache --warning-mode all :stage2demo:assembleDebug
           test -s stage2demo/build/outputs/apk/debug/stage2demo-debug.apk
 

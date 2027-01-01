@@ -60,6 +60,15 @@ jobs:
           ./gradlew --no-daemon --no-configuration-cache --warning-mode all :stage2demo:assembleDebug
           test -s stage2demo/build/outputs/apk/debug/stage2demo-debug.apk
 
+      - name: Verify KVM acceleration is available
+        shell: bash
+        run: |
+          set -euo pipefail
+          test -e /dev/kvm
+          sudo chmod a+rw /dev/kvm
+          test -r /dev/kvm && test -w /dev/kvm
+          "${ANDROID_HOME:-/usr/local/lib/android/sdk}/emulator/emulator" -accel-check
+
       - name: Verify install, launch, APK identity, and platform rejections on Android 13
         uses: reactivecircus/android-emulator-runner@v2
         with:
@@ -70,10 +79,7 @@ jobs:
           disable-animations: true
           disable-linux-hw-accel: false
           working-directory: app-source/Apk_agent_pro
-          script: |
-            bash "$GITHUB_WORKSPACE/.github/scripts/run_stage3_emulator.sh" \
-              stage2demo/build/outputs/apk/debug/stage2demo-debug.apk \
-              app/build/stage3-evidence
+          script: bash "$GITHUB_WORKSPACE/.github/scripts/run_stage3_emulator.sh" stage2demo/build/outputs/apk/debug/stage2demo-debug.apk app/build/stage3-evidence
 
       - name: Upload Stage 3 identity and emulator evidence
         if: always()

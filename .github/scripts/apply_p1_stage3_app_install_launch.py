@@ -17,8 +17,65 @@ markers = [
     (engine, "class ApkInstallLaunchEngine"),
 ]
 state = [p.exists() and marker in p.read_text(encoding="utf-8") for p, marker in markers]
+test_file = project / "app/src/androidTest/java/com/example/ApkInstallLaunchInstrumentedTest.kt"
+test_file.parent.mkdir(parents=True, exist_ok=True)
+test_source = """package com.example
+
+import android.content.Intent
+import android.net.Uri
+import android.content.pm.PackageManager
+import androidx.test.ext.junit.runners.AndroidJUnit4
+import androidx.test.platform.app.InstrumentationRegistry
+import com.example.engine.ApkInstallLaunchEngine
+import org.junit.Assert.*
+import org.junit.Test
+import org.junit.runner.RunWith
+import java.io.File
+
+@RunWith(AndroidJUnit4::class)
+class ApkInstallLaunchInstrumentedTest {
+    @Test
+    fun installedApkIdentityAndSystemInstallerIntentAreReal() {
+        val context = InstrumentationRegistry.getInstrumentation().targetContext
+        val apk = File(context.applicationInfo.sourceDir)
+        assertTrue("Installed APK must be readable", apk.isFile && apk.canRead())
+        val uri = Uri.fromFile(apk)
+        val engine = ApkInstallLaunchEngine(context)
+        val identity = engine.inspect(uri)
+        assertNull(identity.error)
+        assertEquals(context.packageName, identity.packageName)
+        assertNotNull(identity.versionName)
+        assertNotNull(identity.versionCode)
+        assertEquals(64, identity.apkSha256?.length)
+        assertEquals(64, identity.signerSha256?.length)
+        val intent = engine.createInstallIntent(uri)
+        assertEquals(Intent.ACTION_INSTALL_PACKAGE, intent.action)
+        assertEquals(uri, intent.data)
+        assertTrue(intent.flags and Intent.FLAG_GRANT_READ_URI_PERMISSION != 0)
+        assertTrue(intent.getBooleanExtra(Intent.EXTRA_RETURN_RESULT, false))
+    }
+
+    @Test
+    fun missingLaunchTargetReturnsAnExplicitPlatformResolutionFailure() {
+        val context = InstrumentationRegistry.getInstrumentation().targetContext
+        val result = ApkInstallLaunchEngine(context).launch("com.example.stage3.missing.launch.target")
+        assertTrue(result.startsWith("No launchable activity is visible"))
+    }
+
+    @Test
+    fun installPermissionIsDeclaredForTheUserApprovedFlow() {
+        val context = InstrumentationRegistry.getInstrumentation().targetContext
+        val info = context.packageManager.getPackageInfo(context.packageName, PackageManager.GET_PERMISSIONS)
+        assertTrue(info.requestedPermissions.orEmpty().contains(android.Manifest.permission.REQUEST_INSTALL_PACKAGES))
+    }
+}
+"""
 if all(state):
-    print("STAGE3_APP_INSTALL_LAUNCH_ALREADY_APPLIED=true")
+    if not test_file.exists():
+        test_file.write_text(test_source, encoding="utf-8")
+        print("STAGE3_APP_INSTALL_LAUNCH_INSTRUMENTED_TEST_CREATED=true")
+    else:
+        print("STAGE3_APP_INSTALL_LAUNCH_ALREADY_APPLIED=true")
     raise SystemExit(0)
 if any(state):
     raise SystemExit("STAGE3_APP_INSTALL_LAUNCH_PARTIAL_STATE: refusing partial patch")
@@ -240,4 +297,5 @@ class ApkInstallLaunchEngine(private val context: Context) {
         MessageDigest.getInstance("SHA-256").digest(bytes).joinToString("") { "%02x".format(it) }
 }
 """, encoding="utf-8")
+test_file.write_text(test_source, encoding="utf-8")
 print("STAGE3_APP_INSTALL_LAUNCH_PATCH_APPLIED=true")

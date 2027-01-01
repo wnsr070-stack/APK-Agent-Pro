@@ -91,7 +91,7 @@ jobs:
           disable-animations: true
           disable-linux-hw-accel: false
           working-directory: app-source/Apk_agent_pro
-          script: bash "$GITHUB_WORKSPACE/.github/scripts/run_stage3_emulator.sh" stage2demo/build/outputs/apk/debug/stage2demo-debug.apk app/build/stage3-evidence
+          script: bash "$GITHUB_WORKSPACE/.github/scripts/run_stage3_emulator.sh" stage2demo/build/outputs/apk/debug/stage2demo-debug.apk app/build/stage3-evidence && ./gradlew --no-daemon --no-configuration-cache --warning-mode all :app:connectedDebugAndroidTest
 
       - name: Upload Stage 3 identity and emulator evidence
         if: always()
@@ -102,5 +102,7 @@ jobs:
             app-source/Apk_agent_pro/app/build/stage3-evidence/
             app-source/Apk_agent_pro/app/build/outputs/apk/debug/app-debug.apk
             app-source/Apk_agent_pro/app/build/reports/tests/testDebugUnitTest/
+            app-source/Apk_agent_pro/app/build/reports/androidTests/connected/
+            app-source/Apk_agent_pro/app/build/outputs/androidTest-results/connected/
           if-no-files-found: warn
           retention-days: 7

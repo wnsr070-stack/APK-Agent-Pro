@@ -47,6 +47,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.style.TextOverflow
@@ -89,9 +90,6 @@ private data class BottomNavItem(
 class MainActivity : ComponentActivity() {
     private val viewModel: MainViewModel by viewModels()
 
-    private val apkInstallPicker = registerForActivityResult(ActivityResultContracts.OpenDocument()) { uri -> if (uri != null) viewModel.inspectApkForInstall(uri) }
-    private val installResult = registerForActivityResult(ActivityResultContracts.StartActivityForResult()) { result -> viewModel.onInstallActivityResult(result.resultCode == Activity.RESULT_OK, result.resultCode == Activity.RESULT_CANCELED) }
-
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
@@ -103,6 +101,9 @@ class MainActivity : ComponentActivity() {
 
 @Composable
 private fun ApkAgentProApp(viewModel: MainViewModel) {
+    val context = LocalContext.current
+    val apkInstallPicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri -> if (uri != null) viewModel.inspectApkForInstall(uri) }
+    val installResult = rememberLauncherForActivityResult(ActivityResultContracts.StartActivityForResult()) { result -> viewModel.onInstallActivityResult(result.resultCode == Activity.RESULT_OK, result.resultCode == Activity.RESULT_CANCELED) }
     val uiState by viewModel.uiState.collectAsStateWithLifecycle()
     val coordinatorState by viewModel.coordinatorState.collectAsStateWithLifecycle()
     val recentItems by viewModel.recentItems.collectAsStateWithLifecycle()
@@ -384,7 +385,7 @@ private fun ApkAgentProApp(viewModel: MainViewModel) {
                         onInstallSelectedApk = {
                             val uri = viewModel.selectedInstallUri
                             if (uri != null) {
-                                if (android.os.Build.VERSION.SDK_INT >= 26 && !packageManager.canRequestPackageInstalls()) startActivity(Intent(Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES, Uri.parse("package:$packageName")))
+                                if (android.os.Build.VERSION.SDK_INT >= 26 && !context.packageManager.canRequestPackageInstalls()) context.startActivity(Intent(Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES, Uri.parse("package:${context.packageName}")))
                                 else installResult.launch(viewModel.createInstallIntent(uri))
                             }
                         },

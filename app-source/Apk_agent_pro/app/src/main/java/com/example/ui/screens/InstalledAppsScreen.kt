@@ -67,6 +67,11 @@ fun InstalledAppsScreen(
     onLoadApps: () -> Unit,
     onSearchChange: (String) -> Unit,
     onInspectApp: (InstalledAppInfo) -> Unit,
+    installIdentity: com.example.engine.ApkIdentityReport? = null,
+    installStatus: String? = null,
+    onPickApkToInstall: () -> Unit = {},
+    onInstallSelectedApk: () -> Unit = {},
+    onLaunchPackage: (String) -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     BackHandler(onBack = onBack)
@@ -101,6 +106,20 @@ fun InstalledAppsScreen(
             }
         )
 
+        Column(modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Button(onClick = onPickApkToInstall, modifier = Modifier.fillMaxWidth()) { Text(if (isAr) "اختيار APK وتثبيته" else "Select APK to install") }
+            installIdentity?.let { identity -> WarmCard(cornerRadius = 16.dp, modifier = Modifier.fillMaxWidth()) {
+                Column(modifier = Modifier.fillMaxWidth().padding(14.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                    Text(if (isAr) "هوية ملف APK" else "APK file identity", style = MaterialTheme.typography.titleSmall)
+                    Text("Package: ${identity.packageName ?: "—"}", style = MaterialTheme.typography.bodySmall)
+                    Text("Version: ${identity.versionName ?: "—"} (${identity.versionCode ?: "—"})", style = MaterialTheme.typography.bodySmall)
+                    Text("APK SHA-256: ${identity.apkSha256 ?: "—"}", style = MaterialTheme.typography.labelSmall)
+                    Text("Signer SHA-256: ${identity.signerSha256 ?: "—"}", style = MaterialTheme.typography.labelSmall)
+                    if (identity.error == null) Button(onClick = onInstallSelectedApk, modifier = Modifier.fillMaxWidth()) { Text(if (isAr) "متابعة إلى تأكيد Android" else "Continue to Android confirmation") }
+                }
+            } }
+            installStatus?.let { Text(it, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.secondary) }
+        }
         OutlinedTextField(
             value = searchQuery,
             onValueChange = onSearchChange,
@@ -248,6 +267,7 @@ fun InstalledAppsScreen(
                 }
             },
             dismissButton = {
+                TextButton(onClick = { onLaunchPackage(app.packageName) }) { Text(if (isAr) "فتح التطبيق" else "Launch app") }
                 TextButton(onClick = {
                     val intent = Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS).apply {
                         data = Uri.parse("package:${app.packageName}")

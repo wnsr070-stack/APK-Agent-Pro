@@ -9,6 +9,7 @@ on:
     paths:
       - .github/workflows/p1-stage3-android-install-launch-identity.yml
       - .github/scripts/run_stage3_emulator.sh
+      - app-source/Apk_agent_pro/app/src/**
 
 permissions:
   contents: read
@@ -60,6 +61,16 @@ jobs:
           ./gradlew --no-daemon --no-configuration-cache --warning-mode all :stage2demo:assembleDebug
           test -s stage2demo/build/outputs/apk/debug/stage2demo-debug.apk
 
+      - name: Build app and run unit tests for in-app APK install and launch
+        shell: bash
+        run: |
+          set -euo pipefail
+          cd app-source/Apk_agent_pro
+          chmod +x gradlew
+          ./gradlew --no-daemon --no-configuration-cache --warning-mode all :app:assembleDebug :app:testDebugUnitTest :app:assembleDebugAndroidTest
+          test -s app/build/outputs/apk/debug/app-debug.apk
+          test -s app/build/outputs/apk/androidTest/debug/app-debug-androidTest.apk
+
       - name: Verify KVM acceleration is available
         shell: bash
         run: |
@@ -88,5 +99,7 @@ jobs:
           name: p1-stage3-android-install-launch-identity
           path: |
             app-source/Apk_agent_pro/app/build/stage3-evidence/
+            app-source/Apk_agent_pro/app/build/outputs/apk/debug/app-debug.apk
+            app-source/Apk_agent_pro/app/build/reports/tests/testDebugUnitTest/
           if-no-files-found: warn
           retention-days: 7

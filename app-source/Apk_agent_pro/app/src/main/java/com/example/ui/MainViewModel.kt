@@ -1,6 +1,7 @@
 package com.example.ui
 
 import android.app.Application
+import android.content.Intent
 import android.net.Uri
 import android.provider.OpenableColumns
 import androidx.lifecycle.AndroidViewModel
@@ -42,6 +43,8 @@ import com.example.engine.DexSmaliEngine
 import com.example.engine.EngineRegistry
 import com.example.engine.GuestProfile
 import com.example.engine.InstalledAppsEngine
+import com.example.engine.ApkInstallLaunchEngine
+import com.example.engine.ApkIdentityReport
 import com.example.engine.MemoryDiffEntry
 import com.example.engine.MemorySandboxEngine
 import com.example.engine.AndroidMemoryTargetIpcClient
@@ -115,6 +118,8 @@ data class MainUiState(
     val analysisReport: ApkAnalysisReport? = null,
     val isAnalyzing: Boolean = false,
     val installedApps: List<InstalledAppInfo> = emptyList(),
+    val installIdentity: ApkIdentityReport? = null,
+    val installStatus: String? = null,
     val isLoadingApps: Boolean = false,
     val appSearchQuery: String = "",
     val memoryResults: List<MemoryCellResult> = emptyList(),
@@ -165,6 +170,9 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     private val db = AppDatabase.getInstance(context)
     val keyStorage = SecureKeyStorage(context)
     val installedAppsEngine = InstalledAppsEngine(context)
+    private val apkInstallLaunchEngine = ApkInstallLaunchEngine(context)
+    var selectedInstallUri: Uri? = null
+        private set
     private val apkAnalysisEngine = ApkAnalysisEngine(context)
     private val modificationEngine = ModificationEngine(context, db.backupDao())
     private val adaptiveApkExecutionPipeline = AdaptiveApkExecutionPipeline(modificationEngine)
@@ -291,6 +299,26 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             _uiState.update { it.copy(installedApps = apps, isLoadingApps = false) }
         }
     }
+
+    fun inspectApkForInstall(uri: Uri) {
+        selectedInstallUri = uri
+        viewModelScope.launch {
+            _uiState.update { it.copy(installIdentity = null, installStatus = if (it.language == AppLanguage.ARABIC) "جارٍ فحص ملف APK..." else "Inspecting APK...") }
+            val result = withContext(Dispatchers.IO) { apkInstallLaunchEngine.inspect(uri) }
+            _uiState.update { it.copy(installIdentity = result, installStatus = result.error ?: if (it.language == AppLanguage.ARABIC) "تم فحص APK؛ التثبيت ينتظر موافقتك من Android." else "APK inspected; Android confirmation is required to install.") }
+        }
+    }
+    fun createInstallIntent(uri: Uri): Intent = apkInstallLaunchEngine.createInstallIntent(uri)
+    fun onInstallActivityResult(success: Boolean, cancelled: Boolean) {
+        val message = when {
+            success -> if (_uiState.value.language == AppLanguage.ARABIC) "أبلغ Android عن نجاح التثبيت." else "Android reported installation success."
+            cancelled -> if (_uiState.value.language == AppLanguage.ARABIC) "أعاد مثبت Android نتيجة إلغاء؛ قد يكون المستخدم رفض أو ألغى النظام العملية." else "Android installer returned cancelled; user or platform may have cancelled."
+            else -> if (_uiState.value.language == AppLanguage.ARABIC) "لم يُرجع مثبت Android تأكيد نجاح." else "Android installer did not confirm success."
+        }
+        _uiState.update { it.copy(installStatus = message) }
+        if (success) loadInstalledApps()
+    }
+    fun launchInstalledPackage(packageName: String) { _uiState.update { it.copy(installStatus = apkInstallLaunchEngine.launch(packageName) } ) }
 
     fun updateAppSearchQuery(query: String) {
         _uiState.update { it.copy(appSearchQuery = query) }

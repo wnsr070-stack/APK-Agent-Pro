@@ -1,6 +1,9 @@
 package com.example
 
 import android.net.Uri
+import android.content.Intent
+import android.app.Activity
+import android.provider.Settings
 import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.rememberLauncherForActivityResult
@@ -85,6 +88,9 @@ private data class BottomNavItem(
 
 class MainActivity : ComponentActivity() {
     private val viewModel: MainViewModel by viewModels()
+
+    private val apkInstallPicker = registerForActivityResult(ActivityResultContracts.OpenDocument()) { uri -> if (uri != null) viewModel.inspectApkForInstall(uri) }
+    private val installResult = registerForActivityResult(ActivityResultContracts.StartActivityForResult()) { result -> viewModel.onInstallActivityResult(result.resultCode == Activity.RESULT_OK, result.resultCode == Activity.RESULT_CANCELED) }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -371,7 +377,18 @@ private fun ApkAgentProApp(viewModel: MainViewModel) {
                         onInspectApp = { app ->
                             viewModel.selectInstalledApp(app)
                             navController.navigate(AppRoutes.APK_ANALYSIS)
-                        }
+                        },
+                        installIdentity = uiState.installIdentity,
+                        installStatus = uiState.installStatus,
+                        onPickApkToInstall = { apkInstallPicker.launch(arrayOf("application/vnd.android.package-archive", "application/octet-stream")) },
+                        onInstallSelectedApk = {
+                            val uri = viewModel.selectedInstallUri
+                            if (uri != null) {
+                                if (android.os.Build.VERSION.SDK_INT >= 26 && !packageManager.canRequestPackageInstalls()) startActivity(Intent(Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES, Uri.parse("package:$packageName")))
+                                else installResult.launch(viewModel.createInstallIntent(uri))
+                            }
+                        },
+                        onLaunchPackage = viewModel::launchInstalledPackage
                     )
                 }
 
